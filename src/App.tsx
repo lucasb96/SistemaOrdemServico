@@ -118,7 +118,7 @@ function Staff() {
   const color = data?.shop.themeColor;
   useEffect(() => { if (color) applyTheme(color); }, [color]);
   if (!data) return <Loading error={error} retry={reload} />;
-  if (!data.user) return <><Auth setup={data.needsSetup} shopName={data.shop.name} onDone={reload} /><div className="window-corner"><WindowControls /></div></>;
+  if (!data.user) return <><Auth setup={data.needsSetup} onDone={reload} /><div className="window-corner"><WindowControls /></div></>;
   const { user } = data;
   return <SessionContext value={{ user, shop: data.shop, needsRecovery: data.needsRecovery, can: (permission) => can(user, permission), reload }}><Outlet /></SessionContext>;
 }

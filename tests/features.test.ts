@@ -41,7 +41,8 @@ test('ajustes validam a chave Pix e visitantes não a recebem', async () => {
   const bad = await t.staff<{ fields: Record<string, string> }>('PUT', '/admin/shop', { ...shop, pixKey: '123', pixCity: '' });
   assert.deepEqual([bad.status, Object.keys(bad.data.fields).sort()], [400, ['pixCity', 'pixKey']]);
   assert.equal((await t.staff<Shop>('PUT', '/admin/shop', shop)).data.pixKey, '52998224725');
-  assert.equal((await t.guest<{ shop: Shop }>('GET', '/session')).data.shop.pixKey, '');
+  const visitor = (await t.guest<{ shop: Shop }>('GET', '/session')).data.shop;
+  assert.deepEqual([visitor.name, visitor.pixKey], ['', '']);
 });
 
 test('link do cliente mostra o Pix do saldo só depois da resposta', async () => {
