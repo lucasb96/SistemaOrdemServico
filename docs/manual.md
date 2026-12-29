@@ -1,27 +1,32 @@
 # Manual do Bancada
 
-Para quem trabalha na loja: atendimento, técnicos e administração. Vale para a versão 0.6.0. As imagens usam dados fictícios.
+Para quem trabalha na loja: atendimento, técnicos e administração. Vale para a versão 0.7.0. As imagens usam dados fictícios.
 
 - [Primeiros passos](#primeiros-passos)
 - [Quem pode fazer o quê](#quem-pode-fazer-o-quê)
 - [Do recebimento à entrega](#do-recebimento-à-entrega)
 - [O que o cliente vê](#o-que-o-cliente-vê)
+- [Busca geral](#busca-geral)
 - [Painel do dia](#painel-do-dia)
+- [Avisos de hoje](#avisos-de-hoje)
 - [Agenda da bancada](#agenda-da-bancada)
 - [A receber](#a-receber)
 - [Aparelhos esquecidos](#aparelhos-esquecidos)
 - [Contas a pagar](#contas-a-pagar)
 - [Clientes repetidos](#clientes-repetidos)
 - [Venda de balcão](#venda-de-balcão)
+- [Venda a prazo](#venda-a-prazo)
 - [Trocas e devoluções](#trocas-e-devoluções)
 - [Aparelhos usados](#aparelhos-usados)
 - [Estoque](#estoque)
+- [Importar clientes e peças de uma planilha](#importar-clientes-e-peças-de-uma-planilha)
 - [Lista de compras](#lista-de-compras)
 - [Serviços prontos](#serviços-prontos)
 - [Caixa e despesas](#caixa-e-despesas)
 - [Relatórios](#relatórios)
 - [Funcionários e comissão](#funcionários-e-comissão)
 - [Mensagens do WhatsApp](#mensagens-do-whatsapp)
+- [Pedidos do cliente sobre os próprios dados](#pedidos-do-cliente-sobre-os-próprios-dados)
 - [Cor do sistema](#cor-do-sistema)
 - [Registro de mudanças](#registro-de-mudanças)
 - [Celulares e etiquetas](#celulares-e-etiquetas)
@@ -54,7 +59,7 @@ Antes de receber o primeiro aparelho, abra **Ajustes** e preencha as seções **
 | Garantia do conserto em dias | Calculada a partir da entrega. Use 0 para não dar garantia |
 | Garantia da venda em dias | Sugerida em cada venda de balcão. Dá para mudar na hora |
 | Validade do orçamento em dias | Depois desse prazo, o cliente não aprova mais pelo link. Use 0 para o orçamento não vencer |
-| Taxa da maquininha | Percentual que a operadora desconta no débito e no crédito. Sai do lucro nos relatórios |
+| Taxa da maquininha | Percentual que a operadora desconta no débito e no crédito à vista. Em **Taxa do crédito parcelado**, informe a de 2x a 12x. Um campo vazio usa a taxa do número de parcelas anterior. Sai do lucro nos relatórios |
 | Taxa de diagnóstico | Valor sugerido em cada nova ordem. Use 0,00 para não cobrar |
 | Chave Pix e cidade | Geram o QR Code de pagamento. A cidade é exigida pelo padrão do Pix |
 | Comissão calculada sobre | O total da ordem ou só a mão de obra. Veja [Funcionários e comissão](#funcionários-e-comissão) |
@@ -85,6 +90,7 @@ O resto é marcado pessoa por pessoa, em **Funcionários**:
 |---|:---:|:---:|
 | Devolver dinheiro, estornar e cancelar vendas (inclui trocas) | Não | Não |
 | Vender abaixo do preço cadastrado | Não | Sim |
+| Vender a prazo, com parcelas | Não | Não |
 | Mudar preços, custos e serviços prontos | Não | Não |
 | Dar entrada, contar e ajustar o estoque | Sim | Não |
 | Comprar aparelhos usados | Não | Não |
@@ -92,7 +98,7 @@ O resto é marcado pessoa por pessoa, em **Funcionários**:
 
 Importar a nota do fornecedor exige as permissões de estoque e de preços, porque a nota muda os custos.
 
-Só administradores veem contas a pagar, relatórios, planilha, funcionários e ajustes da loja, reabrem o caixa, juntam cadastros e excluem fotos de ordens encerradas.
+Só administradores veem contas a pagar, relatórios, metas, planilha, comissões, funcionários e ajustes da loja, reabrem o caixa, juntam cadastros, importam planilhas, atendem pedidos de privacidade e excluem fotos de ordens encerradas.
 
 > Quem já era técnico antes da versão 0.6.0 continua com o que podia fazer. Confira cada pessoa em **Funcionários** e desmarque o que não quiser liberar.
 
@@ -133,6 +139,18 @@ Para mudar um orçamento já liberado, use **Reabrir orçamento**. O cliente pre
 
 **Validade:** ao liberar, o orçamento ganha um prazo, que aparece para o cliente. Depois do vencimento, o link não aceita mais a resposta e o Painel avisa. Confira os preços e use **Renovar prazo**, ou reabra o orçamento para corrigi-los. **Avisar** já traz uma mensagem própria para orçamento vencido. A loja ainda pode registrar a resposta do cliente depois do prazo.
 
+#### Dar opções ao cliente
+
+Abaixo de cada item, diga se o cliente pode escolher:
+
+| Opção | O que o cliente vê |
+|---|---|
+| **Sempre incluído** | O item faz parte do orçamento |
+| **Cliente pode tirar** | O item vem marcado, e ele pode desmarcar. Serve para película, limpeza e outros extras |
+| **Uma das opções de…** | Ele escolhe uma entre as alternativas. Dê o mesmo nome a todas, como "Tela", e marque a **Sugerida** |
+
+O total muda conforme ele escolhe, e só o que foi escolhido é cobrado, sai do estoque e conta nos relatórios. O histórico guarda a escolha e o valor aprovado. Se ele responder por telefone, marque a escolha na ordem antes de usar **Cliente aprovou**.
+
 ### 4. Registrar a resposta
 
 Se o cliente responder pelo link, a ordem muda sozinha. Se responder por telefone ou no balcão, use **Cliente aprovou** ou **Cliente recusou**.
@@ -143,6 +161,8 @@ Se o cliente responder pelo link, a ordem muda sozinha. Se responder por telefon
 | Recusado | Só a taxa de diagnóstico | O conserto fica bloqueado, e a entrega não gera garantia |
 
 Depois que o cliente vê o orçamento, a taxa só pode diminuir. Para dispensá-la, use **Taxa de diagnóstico > Alterar > Não cobrar**.
+
+**Peças separadas:** quando o orçamento é aprovado, as peças do estoque ficam reservadas para aquela ordem, e a tela mostra o que está separado e o que falta comprar. Se houver menos peças do que pedidos, fica com elas quem aprovou primeiro. O sistema não deixa vender uma peça reservada nem usá-la em outra ordem. Quem tem a permissão de estoque pode confirmar a venda mesmo assim.
 
 ### 5. Consertar
 
@@ -177,9 +197,10 @@ Para Pix, abra **Mostrar Pix para o cliente pagar aqui**. O QR Code já vem com 
 ### 7. Entregar
 
 1. Use **Marcar como pronto** e depois **Avisar no WhatsApp**. A mensagem vem escrita, e você confere e envia.
-2. Na retirada, colha a assinatura de **Retirada**.
-3. Use **Registrar entrega**. Se faltar receber algo, o sistema pergunta antes, e a ordem passa a aparecer em [A receber](#a-receber).
-4. Alguns dias depois, use **Pedir avaliação** na ordem para o contato de pós-venda.
+2. Em **Verificar a saída**, repita os testes da entrada. Os resultados ficam lado a lado, na tela, na ordem impressa e no link do cliente. O sistema avisa se algo funcionava na entrada e agora está com defeito.
+3. Na retirada, colha a assinatura de **Retirada**.
+4. Use **Registrar entrega**. Se faltar receber algo, o sistema pergunta antes, e a ordem passa a aparecer em [A receber](#a-receber).
+5. Alguns dias depois, a ordem aparece em [Avisos de hoje](#avisos-de-hoje) para o contato de pós-venda. Também dá para usar **Pedir avaliação** na ordem.
 
 A garantia começa na entrega. Se o aparelho voltar dentro do prazo, abra a ordem original e use **Acionar garantia**. O sistema cria uma nova ordem ligada à primeira.
 
@@ -193,11 +214,17 @@ Em **Ordens**, busque por número, cliente, marca, modelo, número de série ou 
 
 <img src="acompanhar.png" alt="Página de acompanhamento no celular" width="260">
 
-Cada ordem tem um link próprio, que o cliente abre sem criar conta. Ele mostra o andamento, o orçamento, o Pix, a verificação de entrada, as fotos e as anotações marcadas com **Mostrar ao cliente**. O cliente pode aprovar ou recusar o orçamento por ali.
+Cada ordem tem um link próprio, que o cliente abre sem criar conta. Ele mostra o andamento, o orçamento, o Pix, a verificação da entrada e da saída, as fotos e as anotações marcadas com **Mostrar ao cliente**. O cliente pode escolher entre as opções, aprovar ou recusar o orçamento por ali.
 
 O link **não** mostra a senha do aparelho, o número de série, o telefone, o sobrenome nem as anotações internas.
 
 > Enquanto o sistema não estiver hospedado na internet, o link só abre na loja. Por isso, a mensagem do WhatsApp vai sem ele.
+
+## Busca geral
+
+![Busca geral](imagens/busca.png)
+
+Tecle **Ctrl+K** em qualquer tela, ou clique em **Buscar**. Um campo só encontra ordens, clientes, vendas, peças e aparelhos usados por número, nome, telefone, produto, IMEI ou número de série. Acentos não fazem diferença. Use as setas para escolher e **Enter** para abrir.
 
 ## Painel do dia
 
@@ -217,6 +244,24 @@ O link **não** mostra a senha do aparelho, o número de série, o telefone, o s
 
 O botão **Avisar** abre o WhatsApp do cliente com a mensagem pronta.
 
+## Avisos de hoje
+
+![Avisos de hoje](imagens/avisos.png)
+
+Reúne quem precisa de uma mensagem agora. **Avisar** abre o WhatsApp com o texto pronto e tira o cliente da lista. Se você falou com ele de outro jeito, use **Já avisei**.
+
+| Aviso | Quando aparece | Quando volta, se nada mudar |
+|---|---|---|
+| Pronto para retirada | Assim que o aparelho fica pronto | 7 dias |
+| Orçamento aguardando resposta | Assim que é liberado | 2 dias |
+| Orçamento vencido | Quando o prazo acaba | 7 dias |
+| Parcela de venda a prazo | No vencimento | 3 dias |
+| Pagamento em aberto | No dia seguinte à entrega | 7 dias |
+| Aparelho esquecido na loja | Pronto há 30 dias | 7 dias |
+| Pós-venda | De 3 a 15 dias depois da entrega | Não volta |
+
+O sistema não envia nada sozinho. Ele anota que a conversa foi aberta, mas não sabe se a mensagem foi enviada.
+
 ## Agenda da bancada
 
 ![Agenda](imagens/agenda.png)
@@ -232,6 +277,8 @@ Ao abrir uma ordem nova, o sistema mostra quantos consertos já estão prometido
 ![A receber](imagens/receber.png)
 
 Lista os aparelhos já entregues com saldo em aberto, dos mais antigos para os mais novos. **Cobrar** abre o WhatsApp com o valor na mensagem. Para registrar o pagamento, abra a ordem.
+
+As parcelas de [vendas a prazo](#venda-a-prazo) também aparecem aqui, separadas entre vencidas e próximas.
 
 Se um cliente pagou mais do que devia, como o sinal de uma ordem cancelada, ele aparece em **A devolver aos clientes**.
 
@@ -267,7 +314,7 @@ Para vender capinha, película ou carregador sem abrir ordem:
 
 1. Passe o leitor no código de barras, escolha um **Produto do estoque** ou adicione um **Item avulso**. Um celular usado à venda aparece em **Aparelho usado**.
 2. Ajuste a quantidade e o preço. Para dar desconto, mude o preço. Isso exige permissão.
-3. Escolha a forma de pagamento. No Pix, o QR Code aparece na hora. Se o cliente pagar de duas formas ou mais, use **Dividir pagamento** e informe o valor de cada uma.
+3. Escolha a forma de pagamento. No Pix, o QR Code aparece na hora. No crédito, informe em quantas vezes, para o sistema usar a taxa certa. Se o cliente pagar de duas formas ou mais, use **Dividir pagamento** e informe o valor de cada uma.
 4. Se quiser, use **Identificar cliente**. Assim a venda aparece no cadastro dele, e fica fácil encontrá-la depois.
 5. Confira a **Garantia em dias**.
 6. Clique em **Registrar venda**. O estoque baixa e o valor entra no caixa.
@@ -281,6 +328,26 @@ O recibo não é nota fiscal.
 ### Encontrar uma venda
 
 Em **Vendas > Procurar venda**, busque por número, cliente, telefone ou produto. A tela da venda mostra os itens, o cliente e até quando vale a garantia.
+
+## Venda a prazo
+
+![Venda a prazo](imagens/venda-prazo.png)
+
+Para o cliente que paga a própria loja em parcelas. Exige permissão.
+
+1. Na venda, clique em **Vender a prazo**. O cliente precisa ser identificado.
+2. Se houver entrada, informe a forma e o valor.
+3. Escolha quantas parcelas, até 24, e o primeiro vencimento. As outras vencem no mesmo dia dos meses seguintes.
+4. Confira os valores e registre. As parcelas saem no recibo.
+
+Quando o cliente pagar, abra a venda e use **Receber** na parcela. Dá para receber só uma parte. **Mudar data** registra outro vencimento combinado. O dinheiro entra no caixa do dia em que foi recebido.
+
+- O lucro conta a venda inteira no dia em que ela foi feita, mesmo com parcelas em aberto.
+- O sistema não calcula juros nem multa por atraso.
+- Em uma devolução, o valor abate primeiro as parcelas em aberto, da última para a primeira. Só o que sobrar volta como dinheiro ou crédito.
+- Para cancelar uma venda com parcela já recebida, estorne antes o recebimento.
+
+> Não confunda com o cartão parcelado. No cartão, quem recebe em parcelas é a operadora: escolha **Crédito** e o número de vezes.
 
 ## Trocas e devoluções
 
@@ -357,6 +424,23 @@ O custo já soma frete, IPI e substituição tributária. Se a nota tiver parcel
 
 A contagem fica guardada neste computador até ser concluída, então dá para parar e continuar depois. Se uma peça for vendida no meio, o sistema pede para contá-la de novo.
 
+## Importar clientes e peças de uma planilha
+
+![Importar planilha](imagens/importar.png)
+
+Para trazer o cadastro de outro sistema. Só administradores.
+
+1. Em **Clientes** ou **Peças**, clique em **Importar planilha** e escolha um arquivo **.xlsx** ou **.csv**, com os nomes das colunas na primeira linha. Se o seu for .xls, abra no Excel e salve como .xlsx.
+2. Confira de qual coluna vem cada campo. O sistema já tenta acertar pelos nomes.
+3. Clique em **Conferir antes de importar**. Ele mostra quantas linhas entram e quais ficam de fora, com o motivo. Nada foi gravado até aqui.
+4. Clique em **Importar agora**.
+
+- Clientes com telefone já cadastrado ficam de fora. Se os telefones não tiverem DDD, informe o da loja.
+- Peças que já existem ficam de fora, ou só têm o custo, o preço e o fornecedor atualizados, se você marcar essa opção. A quantidade delas não muda.
+- Cada importação aceita até 5.000 linhas.
+
+Não há botão para desfazer. Faça uma cópia em **Ajustes > Backup** antes de importar.
+
 ## Lista de compras
 
 ![Lista de compras](imagens/compras.png)
@@ -412,6 +496,12 @@ A taxa da maquininha é gravada em cada recebimento com cartão. Mudar o percent
 
 O relatório também mostra recebimentos por forma, orçamentos aprovados e recusados, tempo médio até a entrega, garantias acionadas e, por técnico, as entregas e a comissão.
 
+### Metas e mês anterior
+
+O quadro no alto dos relatórios mostra o faturamento, o lucro e as ordens entregues do mês. Em **Definir metas**, informe quanto quer alcançar em cada um. Use 0 para ficar sem aquela meta. As metas valem para todos os meses.
+
+No mês em andamento, a comparação usa o mesmo número de dias do mês anterior: no dia 10, compara com o que havia até o dia 10.
+
 ### O que dá mais lucro
 
 ![O que dá mais lucro](imagens/lucro.png)
@@ -429,7 +519,20 @@ Só para administradores. Cadastre cada pessoa com o próprio e-mail, para o his
 - O valor é gravado na entrega. Mudar o percentual ou a base só vale para as próximas.
 - Ela conta na entrega, mesmo que o cliente ainda não tenha pago.
 - Orçamento recusado não gera comissão, nem sobre a taxa de diagnóstico.
-- O total por técnico está em **Relatórios**. Ao pagar, registre no Caixa como **Salários e comissões**. Só então ela sai do lucro.
+- Ela sai do lucro no dia em que é paga.
+
+### Pagar as comissões
+
+![Comissões](imagens/comissoes.png)
+
+1. Em **Funcionários** ou **Relatórios**, abra **Pagar comissões**.
+2. Escolha até que dia de entrega quer acertar. O sistema soma o que ainda não foi pago a cada técnico e mostra as ordens.
+3. Escolha a forma e clique em **Pagar**. A despesa entra no caixa de hoje. Não lance de novo no Caixa.
+4. Imprima o **Demonstrativo** para o técnico assinar.
+
+**Primeira vez:** as entregas antigas aparecem todas como não pagas. Se você já acertou com o técnico por fora, escolha a data até onde pagou e a opção **Já foi paga, não lançar no caixa**.
+
+Depois de paga, a comissão da ordem não muda mais. **Cancelar** desfaz o pagamento e tira a despesa do caixa, desde que o caixa daquele dia esteja aberto.
 
 ## Mensagens do WhatsApp
 
@@ -441,11 +544,22 @@ Em **Ajustes > Mensagens**, mude os textos do jeito da sua loja. As palavras ent
 | `{loja}` | Nome da loja |
 | `{ordem}` | Número da ordem |
 | `{aparelho}` | Marca e modelo |
-| `{valor}` | Valor em aberto. Só no texto de cobrança |
+| `{valor}` | Valor em aberto. Só nos textos de cobrança e de parcela |
 | `{dias}` | Há quantos dias o aparelho está pronto. Só no texto de aparelho esquecido |
 | `{validade}` | Data em que o orçamento venceu. Só no texto de orçamento vencido |
 
 Em **Link para avaliar a loja**, cole o endereço de avaliação do Google, que vai no fim da mensagem de pós-venda. Para desfazer uma mudança, use **Voltar ao texto original**.
+
+## Pedidos do cliente sobre os próprios dados
+
+A LGPD permite que o cliente peça uma cópia do que a loja guarda sobre ele ou peça para apagar. Um administrador faz isso no cadastro do cliente, em **Privacidade**. Antes, confirme que quem pede é mesmo o cliente.
+
+- **Baixar cópia dos dados** gera um arquivo .zip com uma planilha, as fotos e as assinaturas.
+- **Apagar dados do cliente** remove nome, telefone, e-mail, documento, observações, número de série, relatos, diagnósticos, fotos, assinaturas e o histórico das ordens. O link de acompanhamento deixa de abrir. Valores, peças e datas continuam nos relatórios, sem ligação com a pessoa.
+
+**Isso não pode ser desfeito.** O sistema não apaga quem tem ordem em andamento ou valor em aberto, nem quem vendeu um aparelho usado à loja, porque o cadastro comprova a origem. As cópias de segurança já feitas continuam com os dados até serem substituídas.
+
+> A loja pode ser obrigada a guardar alguns dados, por exemplo por causa de notas fiscais ou de uma garantia. Na dúvida, fale com o contador ou com um advogado antes de apagar.
 
 ## Cor do sistema
 
@@ -505,6 +619,8 @@ A senha de um aparelho já entregue pode continuar nas cópias antigas até elas
 | A nota não é aceita | O arquivo precisa ser o XML da NF-e, não o PDF nem o de uma nota de serviço |
 | O leitor não faz nada | Clique no campo **Código de barras** antes de ler. Se o código aparecer mas nada acontecer, configure o leitor para teclar Enter no fim |
 | "Muitas tentativas" ao entrar | Aguarde 15 minutos |
+| "Está reservada para a ordem" | A peça foi separada para um orçamento aprovado. Compre outra, ou peça a quem cuida do estoque para liberar |
+| A planilha não é aceita | Salve no Excel como .xlsx. Arquivos .xls antigos não são lidos |
 | "Seu acesso não permite" | Peça a um administrador para liberar a permissão em **Funcionários** |
 | O cliente não consegue aprovar | O orçamento venceu. Use **Renovar prazo** na ordem |
 | O recibo sai pequeno ou com sobra de papel | Na impressão, escolha o papel da bobina, margens **Nenhuma** e escala de 100% |

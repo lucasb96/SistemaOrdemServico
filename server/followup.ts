@@ -13,7 +13,7 @@ type Owner = Pick<Customer, 'id' | 'name' | 'phone'>;
 
 /** Telefone igual, mesmo escrito de outro jeito. */
 export const phoneOwners = (db: DatabaseSync, phone: string) =>
-  queries(db).all<Owner>('SELECT id, name, phone FROM customers ORDER BY id').filter((c) => phoneKey(c.phone) === phoneKey(phone));
+  queries(db).all<Owner>("SELECT id, name, phone FROM customers WHERE phone <> '' ORDER BY id").filter((c) => phoneKey(c.phone) === phoneKey(phone));
 
 export const forgottenOrders = (db: DatabaseSync, summary: string) => queries(db).all<ForgottenOrder>(
   `${summary.replace('SELECT ', `SELECT o.token, COALESCE(o.ready_at, o.created_at) since,
@@ -26,7 +26,7 @@ export function registerFollowupRoutes(api: Api, db: DatabaseSync, { summary, or
   const { all, run } = queries(db);
   api.get('/customers/by-phone', (c) => c.json(phoneOwners(db, c.req.query('phone') ?? '')));
   api.get('/customers/duplicates', (c) => {
-    const groups = Map.groupBy(all<Owner & { orders: number }>(`SELECT c.id, c.name, c.phone, (SELECT COUNT(*) FROM orders WHERE customer_id = c.id) orders FROM customers c ORDER BY c.id`), (x) => phoneKey(x.phone));
+    const groups = Map.groupBy(all<Owner & { orders: number }>(`SELECT c.id, c.name, c.phone, (SELECT COUNT(*) FROM orders WHERE customer_id = c.id) orders FROM customers c WHERE c.phone <> '' ORDER BY c.id`), (x) => phoneKey(x.phone));
     return c.json([...groups.values()].filter((g) => g.length > 1));
   });
 
@@ -47,14 +47,14 @@ export function registerFollowupRoutes(api: Api, db: DatabaseSync, { summary, or
   });
 
   api.get('/forgotten', (c) => c.json(forgottenOrders(db, summary)));
-  /** O sistema só sabe que a conversa foi aberta. O envio quem faz é a pessoa, no WhatsApp. */
+  /** O sistema só sabe que a conversa foi aberta. O envio quem faz é a pessoa, no WhatsApp. `other`: avisou por telefone ou na loja. */
   api.post('/orders/:id/notices', async (c) => {
-    const { kind } = await body(c, z.object({ kind: z.enum(MESSAGE_KINDS) }));
+    const { kind, other } = await body(c, z.object({ kind: z.enum(MESSAGE_KINDS), other: z.boolean().default(false) }));
     const id = idParam(c);
     transaction(db, () => {
       orderDetail(id);
       run('INSERT INTO notices (order_id, kind, user_id, created_at) VALUES (?, ?, ?, ?)', id, kind, c.var.user.id, now());
-      addEvent(id, c.var.user.id, `Conversa aberta no WhatsApp: ${MESSAGE_LABEL[kind].toLowerCase()}`, false);
+      addEvent(id, c.var.user.id, `${other ? 'Cliente avisado por outro meio' : 'Conversa aberta no WhatsApp'}: ${MESSAGE_LABEL[kind].toLowerCase()}`, false);
     });
     return c.json(orderDetail(id), 201);
   });

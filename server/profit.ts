@@ -11,17 +11,17 @@ export function profitReport(db: DatabaseSync, from: string, to: string): Profit
   const range = [dayStart(from), dayStart(addDays(to, 1))] as const;
   const best = (rows: ProfitRow[]) => rows.sort((a, b) => (b.billedCents - b.costCents) - (a.billedCents - a.costCents) || a.name.localeCompare(b.name)).slice(0, TOP);
   const services = all<ProfitRow>(`SELECT MIN(trim(i.description)) name, SUM(i.quantity) quantity, SUM(i.quantity * i.unit_cents) billedCents, SUM(i.quantity * i.cost_cents) costCents
-    FROM orders o JOIN order_items i ON i.order_id = o.id WHERE ${DELIVERED} AND i.kind = 'service' GROUP BY lower(trim(i.description))`, ...range);
+    FROM orders o JOIN order_lines i ON i.order_id = o.id WHERE ${DELIVERED} AND i.kind = 'service' GROUP BY lower(trim(i.description))`, ...range);
   // Usados à parte: cada um é único, então a lista ficaria só com eles.
   const products = all<ProfitRow>(`SELECT MIN(name) name, SUM(quantity) quantity, SUM(quantity * unit) billedCents, SUM(CASE WHEN keeps THEN quantity * cost ELSE 0 END) costCents FROM (
-      SELECT i.part_id id, p.name, i.quantity, i.unit_cents unit, i.cost_cents cost, 1 keeps FROM orders o JOIN order_items i ON i.order_id = o.id JOIN parts p ON p.id = i.part_id WHERE ${DELIVERED}
+      SELECT i.part_id id, p.name, i.quantity, i.unit_cents unit, i.cost_cents cost, 1 keeps FROM orders o JOIN order_lines i ON i.order_id = o.id JOIN parts p ON p.id = i.part_id WHERE ${DELIVERED}
       UNION ALL SELECT COALESCE(i.part_id, 'avulso ' || lower(trim(i.description))), COALESCE(p.name, i.description), i.quantity, i.unit_cents, i.cost_cents, 1
         FROM sales s JOIN sale_items i ON i.sale_id = s.id LEFT JOIN parts p ON p.id = i.part_id WHERE s.voided_at IS NULL AND i.device_id IS NULL AND s.day BETWEEN ? AND ?
       UNION ALL SELECT COALESCE(i.part_id, 'avulso ' || lower(trim(i.description))), COALESCE(p.name, i.description), -ri.quantity, i.unit_cents, i.cost_cents, ri.restock
         FROM sale_returns r JOIN sale_return_items ri ON ri.return_id = r.id JOIN sale_items i ON i.id = ri.sale_item_id LEFT JOIN parts p ON p.id = i.part_id WHERE r.voided_at IS NULL AND i.device_id IS NULL AND r.day BETWEEN ? AND ?
     ) GROUP BY id`, ...range, from, to, from, to);
   const brands = all<ProfitRow>(`SELECT CASE WHEN trim(o.brand) = '' THEN 'Sem marca' ELSE MIN(trim(o.brand)) END name, COUNT(*) quantity,
-      COALESCE(SUM((SELECT SUM(quantity * unit_cents) FROM order_items WHERE order_id = o.id)), 0) billedCents, COALESCE(SUM((SELECT SUM(quantity * cost_cents) FROM order_items WHERE order_id = o.id)), 0) costCents
+      COALESCE(SUM((SELECT SUM(quantity * unit_cents) FROM order_lines WHERE order_id = o.id)), 0) billedCents, COALESCE(SUM((SELECT SUM(quantity * cost_cents) FROM order_lines WHERE order_id = o.id)), 0) costCents
     FROM orders o WHERE ${DELIVERED} GROUP BY lower(trim(o.brand))`, ...range);
   const limit = dayStart(addDays(localDay(), -IDLE_DAYS));
   const idle = all<ProfitReport['idle'][number]>(`SELECT * FROM (SELECT p.id, p.name, p.quantity, p.cost_cents costCents,

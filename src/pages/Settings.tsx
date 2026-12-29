@@ -1,6 +1,6 @@
 import { CreditCard, DatabaseBackup, History, KeyRound, MessageCircle, Palette, Smartphone, Store } from 'lucide-react';
 import { type FormEvent, useEffect, useState } from 'react';
-import { type BackupStatus, COMMISSION_BASE_LABEL, COMMISSION_BASES, type NetworkStatus } from '../../shared/domain.ts';
+import { type BackupStatus, COMMISSION_BASE_LABEL, COMMISSION_BASES, creditBps, MAX_CARD_INSTALLMENTS, type NetworkStatus } from '../../shared/domain.ts';
 import { PIX_KEY_LABEL, PIX_KEY_TYPES, pixKeyType } from '../../shared/pix.ts';
 import { Link, useParams } from 'react-router';
 import { useSession } from '../App.tsx';
@@ -76,16 +76,20 @@ function ShopForm() {
   );
 }
 
+const CARD_PARCELS = Array.from({ length: MAX_CARD_INSTALLMENTS - 1 }, (_, i) => i + 2);
 function ChargeForm() {
   const { shop, busy, error, submit } = useShopForm();
   return (
-    <form className="card stack" onSubmit={submit((v) => ({ diagnosticFeeCents: readMoney(v, 'diagnosticFeeCents'), debitFeeBps: readPercent(v, 'debitFeeBps'), creditFeeBps: readPercent(v, 'creditFeeBps') }))}>
+    <form className="card stack" onSubmit={submit((v) => ({ diagnosticFeeCents: readMoney(v, 'diagnosticFeeCents'), debitFeeBps: readPercent(v, 'debitFeeBps'), creditFeeBps: readPercent(v, 'creditFeeBps'), installmentFees: CARD_PARCELS.map((n) => (v[`fee${n}`]?.trim() ? readPercent(v, `fee${n}`) : null)) }))}>
       <h2>Taxa da maquininha</h2>
       <p className="muted">O relatório desconta a taxa do lucro. Mudar o percentual vale para os próximos recebimentos.</p>
       <div className="grid">
         <Field label="Cartão de débito em %" name="debitFeeBps" inputMode="decimal" defaultValue={percentToInput(shop.debitFeeBps)} error={error} />
-        <Field label="Cartão de crédito em %" name="creditFeeBps" inputMode="decimal" defaultValue={percentToInput(shop.creditFeeBps)} hint="Se a taxa muda com as parcelas, use a média" error={error} />
+        <Field label="Cartão de crédito à vista em %" name="creditFeeBps" inputMode="decimal" defaultValue={percentToInput(shop.creditFeeBps)} error={error} />
       </div>
+      <details open={shop.installmentFees.some((f) => f !== null)}><summary>Taxa do crédito parcelado</summary>
+        <p className="muted">Copie da tabela da maquininha. Um campo vazio usa a taxa do número de parcelas anterior.</p>
+        <div className="parcels">{CARD_PARCELS.map((n) => <Field key={n} label={`${n}x em %`} name={`fee${n}`} inputMode="decimal" placeholder={percentToInput(creditBps(shop, n))} defaultValue={shop.installmentFees[n - 2] == null ? '' : percentToInput(shop.installmentFees[n - 2]!)} error={error} />)}</div></details>
       <h2>Diagnóstico</h2>
       <div className="half"><Field label="Taxa de diagnóstico em reais" name="diagnosticFeeCents" inputMode="decimal" required defaultValue={centsToInput(shop.diagnosticFeeCents)}
         hint="Sugerida em cada nova ordem e cobrada só se o orçamento for recusado. Use 0,00 para não cobrar." error={error} /></div>

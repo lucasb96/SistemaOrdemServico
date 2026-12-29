@@ -1,4 +1,4 @@
-import { Banknote, CalendarClock, CircleAlert, Hourglass, PackageCheck, PackageX, Truck } from 'lucide-react';
+import { Banknote, BellRing, CalendarClock, CircleAlert, Hourglass, PackageCheck, PackageX, Truck } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 import { type Dashboard as Data, type DashboardOrder, type DashboardPart, FORGOTTEN_DAYS, QUOTE_WAIT_DAYS } from '../../shared/domain.ts';
@@ -28,6 +28,7 @@ export function Dashboard() {
           <Tile to="#today" value={count(data.today)} label="Entregar hoje" icon={<Truck aria-hidden />} />
           <Tile to="#ready" value={count(data.ready)} label="Prontas" icon={<PackageCheck aria-hidden />} />
           <Tile to="#waiting" value={count(data.waiting)} label="Sem resposta" icon={<Hourglass aria-hidden />} />
+          <Tile to="/avisos" value={data.queue} label="Avisar hoje" title="Clientes que esperam uma mensagem" icon={<BellRing aria-hidden />} />
           <Tile to="/esquecidos" value={data.forgotten} label="Esquecidas" icon={<PackageX aria-hidden />} title={`Prontas há ${FORGOTTEN_DAYS} dias ou mais`} />
           <Tile to="/receber" value={money(data.debts.cents)} label="A receber" icon={<Banknote aria-hidden />} />
           {data.bills && <Tile to="/contas" value={money(data.bills.cents)} label={data.bills.late ? `A pagar, ${data.bills.late} ${data.bills.late === 1 ? 'vencida' : 'vencidas'}` : 'A pagar'} title="Contas vencidas ou que vencem nos próximos dias" icon={<CalendarClock aria-hidden />} alarm={data.bills.late > 0} />}

@@ -123,11 +123,16 @@ function AddCost({ onAdd, read, busy }: { onAdd: (body: object) => Promise<boole
     <form className="stack" onSubmit={(e) => {
       e.preventDefault();
       const v = formValues(e.currentTarget);
-      if (kind === 'part') return void onAdd({ kind, partId: Number(v.partId), quantity: Number(v.quantity) });
+      if (kind === 'part') {
+        const part = parts.data?.find((p) => p.id === Number(v.partId));
+        const useReserved = !!part && Number(v.quantity) > part.quantity - part.reserved && Number(v.quantity) <= part.quantity;
+        if (useReserved && !confirm(`${part.name} está separada para uma ordem aprovada. Usar mesmo assim?`)) return;
+        return void onAdd({ kind, partId: Number(v.partId), quantity: Number(v.quantity), useReserved });
+      }
       let amountCents = 0;
       void read(async () => { amountCents = readMoney(v, 'amountCents'); }).then((ok) => { if (ok) void onAdd({ kind, description: v.description, amountCents, method: v.method || null }); });
     }}>
-      {kind === 'part' ? <div className="grid"><div className="field"><label htmlFor="cost-part">Peça</label><select id="cost-part" name="partId" required defaultValue=""><option value="">Escolha…</option>{parts.data?.filter((p) => p.active).map((p) => <option key={p.id} value={p.id} disabled={!p.quantity}>{p.name}, custo {money(p.costCents)} ({p.quantity} em estoque)</option>)}</select></div>
+      {kind === 'part' ? <div className="grid"><div className="field"><label htmlFor="cost-part">Peça</label><select id="cost-part" name="partId" required defaultValue=""><option value="">Escolha…</option>{parts.data?.filter((p) => p.active).map((p) => <option key={p.id} value={p.id} disabled={!p.quantity}>{p.name}, custo {money(p.costCents)} ({p.quantity} em estoque{p.reserved > 0 && `, ${p.reserved} para ordens`})</option>)}</select></div>
         <Field label="Quantidade" name="quantity" type="number" min={1} max={999} required defaultValue={1} /></div>
         : <div className="grid"><Field label="Descrição" name="description" required maxLength={200} placeholder="Troca de vidro terceirizada" /><Field label="Valor em reais" name="amountCents" inputMode="decimal" required placeholder="0,00" /><PayMethod id="cost-method" label="Forma" /></div>}
       <div className="actions"><button className="btn primary" disabled={busy}>Lançar gasto</button><button type="button" className="btn" onClick={() => setKind(null)}>Descartar</button></div>

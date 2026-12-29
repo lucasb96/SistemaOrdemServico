@@ -1,16 +1,20 @@
-import { dueCents, METHOD_LABEL, money, type OrderDetail, orderPix, signedCents, totalCents } from '../../shared/domain.ts';
+import { useState } from 'react';
+import { dueCents, methodText, money, type OrderDetail, orderPix, signedCents, totalCents } from '../../shared/domain.ts';
 import { useSession } from '../App.tsx';
 import { MessageCircle, Receipt } from 'lucide-react';
 import { Link } from 'react-router';
-import { api, centsToInput, formatDateTime, formValues, paymentText, readMoney, today, useAction, whatsappUrl } from '../lib.ts';
+import { api, centsToInput, formatDateTime, formValues, parseMoney, paymentText, readMoney, today, useAction, whatsappUrl } from '../lib.ts';
 import { PixBox } from '../Qr.tsx';
-import { Alert, Field, MethodSelect } from '../ui.tsx';
+import { Alert, Field } from '../ui.tsx';
+import { CASH, PayMethod } from './PayMethod.tsx';
 
 export const paidOf = (o: OrderDetail) => o.payments.reduce((sum, p) => sum + signedCents(p), 0);
 export const balanceOf = (o: OrderDetail) => dueCents(o, totalCents(o.items)) - paidOf(o);
 
 export function Payments({ order, onChange }: { order: OrderDetail; onChange: (order: OrderDetail) => void }) {
   const { busy, error, run } = useAction();
+  const [pay, setPay] = useState(CASH);
+  const [typed, setTyped] = useState<string | null>(null);
   const paid = paidOf(order);
   const balance = balanceOf(order);
   const { shop, can } = useSession();
@@ -24,7 +28,7 @@ export function Payments({ order, onChange }: { order: OrderDetail; onChange: (o
       </dl>
       {order.payments.length > 0 && <ul className="team">{order.payments.map((p) => (
         <li key={p.id} className={p.voided ? 'voided' : undefined}>
-          <div><strong>{p.kind === 'refund' && 'Devolução de '}{money(p.amountCents)}</strong><small>{METHOD_LABEL[p.method]}, {formatDateTime(p.createdAt)}, {p.author}{p.voided && ', estornado'}</small></div>
+          <div><strong>{p.kind === 'refund' && 'Devolução de '}{money(p.amountCents)}</strong><small>{methodText(p)}, {formatDateTime(p.createdAt)}, {p.author}{p.voided && ', estornado'}</small></div>
           {!p.voided && <><Link className="icon-btn" to={`/ordens/${order.id}/recibo/${p.id}`} aria-label={`Imprimir recibo de ${money(p.amountCents)}`} title="Imprimir recibo"><Receipt aria-hidden /></Link>
             <a className="icon-btn" target="_blank" rel="noreferrer" href={whatsappUrl(order.customer.phone, paymentText(shop, order, p))} aria-label={`Enviar recibo de ${money(p.amountCents)} pelo WhatsApp`} title="Enviar recibo pelo WhatsApp"><MessageCircle aria-hidden /></a></>}
           {!p.voided && p.day === today() && can('refund') && <button className="btn" disabled={busy} aria-label={`Estornar ${money(p.amountCents)}`}
@@ -36,11 +40,11 @@ export function Payments({ order, onChange }: { order: OrderDetail; onChange: (o
           e.preventDefault();
           const values = formValues(e.currentTarget);
           const kind = (e.nativeEvent as SubmitEvent).submitter?.getAttribute('value') === 'refund' ? 'refund' : 'payment';
-          void run(async () => onChange(await api('POST', `/orders/${order.id}/payments`, { kind, method: values.method, amountCents: readMoney(values, 'amountCents') })), kind === 'refund' ? 'Devolução registrada' : 'Pagamento registrado');
+          void run(async () => onChange(await api('POST', `/orders/${order.id}/payments`, { kind, ...pay, amountCents: readMoney(values, 'amountCents') })), kind === 'refund' ? 'Devolução registrada' : 'Pagamento registrado').then((ok) => { if (ok) { setPay(CASH); setTyped(null); } });
         }}>
           <div className="grid">
-            <Field label="Valor em reais" name="amountCents" inputMode="decimal" required placeholder="0,00" defaultValue={balance > 0 ? centsToInput(balance) : ''} error={error} />
-            <div className="field"><label htmlFor="pay-method">Forma</label><MethodSelect id="pay-method" name="method" /></div>
+            <Field label="Valor em reais" name="amountCents" inputMode="decimal" required placeholder="0,00" value={typed ?? (balance > 0 ? centsToInput(balance) : '')} onChange={(e) => setTyped(e.target.value)} error={error} />
+            <PayMethod id="pay-method" value={pay} onChange={setPay} cents={parseMoney(typed ?? '') ?? Math.max(0, balance)} />
           </div>
           <div className="actions">
             {balance > 0 && <button className="btn primary" value="payment" disabled={busy}>Registrar pagamento</button>}

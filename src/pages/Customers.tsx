@@ -1,11 +1,12 @@
-import { Search, Users } from 'lucide-react';
+import { FileSpreadsheet, Search, Users } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router';
 import type { Customer, OrderSummary, Sale } from '../../shared/domain.ts';
 import { useSession } from '../App.tsx';
-import { api, formValues, useAction, useGet } from '../lib.ts';
+import { api, formatDate, formValues, useAction, useGet } from '../lib.ts';
 import { Alert, Area, Empty, Field, Loading, PageHead } from '../ui.tsx';
 import { OrderTable } from './Orders.tsx';
+import { Privacy } from './Privacy.tsx';
 import { SaleRows } from './Sale.tsx';
 
 export function Customers() {
@@ -17,7 +18,7 @@ export function Customers() {
   const { data, error, reload } = useGet<Customer[]>(`/customers?q=${encodeURIComponent(q)}`);
   return (
     <>
-      <PageHead title="Clientes">{user.role === 'admin' && repeated > 0 && <Link className="btn" to="/clientes/repetidos">Telefones repetidos <b>{repeated}</b></Link>}</PageHead>
+      <PageHead title="Clientes">{user.role === 'admin' && <Link className="btn" to="/clientes/importar"><FileSpreadsheet aria-hidden />Importar planilha</Link>}{user.role === 'admin' && repeated > 0 && <Link className="btn" to="/clientes/repetidos">Telefones repetidos <b>{repeated}</b></Link>}</PageHead>
       <div className="search"><Search aria-hidden /><input type="search" aria-label="Buscar clientes" placeholder="Nome ou telefone" value={term} onChange={(e) => setTerm(e.target.value)} /></div>
       {!data ? <Loading error={error} retry={reload} /> : data.length ? (
         <ul className="list">{data.map((c) => <li key={c.id}><Link to={`/clientes/${c.id}`}><strong>{c.name}</strong><span>{c.phone}</span></Link></li>)}</ul>
@@ -31,12 +32,13 @@ export function CustomerDetail() {
   const { id } = useParams();
   const { data, error, loading, reload } = useGet<{ customer: Customer; orders: OrderSummary[]; sales: Sale[] }>(`/customers/${id}`);
   const action = useAction();
+  const { user } = useSession();
   if (!data || loading) return <Loading error={error} retry={reload} />;
   const c = data.customer;
   return (
     <>
-      <div className="page-head"><h1>{c.name}</h1><Link className="btn primary" to={`/ordens/nova?cliente=${c.id}`}>Nova ordem</Link></div>
-      <form className="card stack" onSubmit={(e) => {
+      <div className="page-head"><h1>{c.name}</h1>{!c.erasedAt && <Link className="btn primary" to={`/ordens/nova?cliente=${c.id}`}>Nova ordem</Link>}</div>
+      {c.erasedAt ? <p className="note">Os dados deste cliente foram apagados a pedido dele em {formatDate(c.erasedAt)}. As ordens e vendas continuam aqui por causa dos valores.</p> : <form className="card stack" onSubmit={(e) => {
         e.preventDefault();
         const values = formValues(e.currentTarget);
         void action.run(async () => { await api('PUT', `/customers/${id}`, values); await reload(); }, 'Alterações salvas');
@@ -50,10 +52,11 @@ export function CustomerDetail() {
         <Area label="Observações" name="notes" maxLength={1000} defaultValue={c.notes} error={action.error} />
         <Alert error={action.error} />
         <div><button className="btn primary" disabled={action.busy}>Salvar</button></div>
-      </form>
+      </form>}
       <h2>Ordens deste cliente</h2>
       {data.orders.length ? <OrderTable orders={data.orders} /> : <p className="muted">Nenhuma ordem ainda.</p>}
       {data.sales.length > 0 && <><h2>Compras no balcão</h2><SaleRows sales={data.sales} /></>}
+      {user.role === 'admin' && !c.erasedAt && <Privacy customer={c} onErased={reload} />}
     </>
   );
 }

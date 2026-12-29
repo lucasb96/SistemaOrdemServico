@@ -66,7 +66,7 @@ export function Sign() {
         <div><dt>Recebido em</dt><dd>{formatDate(o.createdAt)}</dd></div>
         {stage === 'in' ? <><div><dt>Defeito relatado</dt><dd>{o.reportedIssue}</dd></div>
           {o.condition && <div><dt>Estado</dt><dd>{o.condition}</dd></div>}{o.accessories && <div><dt>Acessórios</dt><dd>{o.accessories}</dd></div>}</>
-          : o.items.length > 0 && o.quoteStatus !== 'rejected' && <div><dt>Serviço</dt><dd>{o.items.map((i) => i.description).join(', ')}. Total: {money(totalCents(o.items))}</dd></div>}
+          : o.items.length > 0 && o.quoteStatus !== 'rejected' && <div><dt>Serviço</dt><dd>{o.items.filter((i) => i.chosen).map((i) => i.description).join(', ')}. Total: {money(totalCents(o.items))}</dd></div>}
       </dl>
       {stage === 'in' && o.checklist && <ChecklistView value={o.checklist} />}
       {feeText(o) && <p>{feeText(o)}</p>}

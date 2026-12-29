@@ -46,11 +46,16 @@ export function registerExportRoutes(api: Hono<{ Variables: { user: User } }>, d
     const expenses = all<Pick<Expense, 'day' | 'kind' | 'description' | 'method' | 'author'> & { at: string; cents: number }>(
       `SELECT e.day, e.created_at at, e.kind, e.description, e.method, e.amount_cents cents, u.name author
        FROM expenses e JOIN users u ON u.id = e.user_id WHERE e.voided_at IS NULL AND e.day BETWEEN ? AND ?`, from, to);
+    const receipts = all<{ day: string; at: string; id: number; number: number; method: Method; cents: number; fee: number; customer: string; author: string }>(
+      `SELECT p.day, p.created_at at, i.sale_id id, i.number, p.method, p.amount_cents cents, p.fee_cents fee, c.name customer, u.name author
+       FROM installment_payments p JOIN sale_installments i ON i.id = p.installment_id JOIN sales s ON s.id = i.sale_id JOIN customers c ON c.id = s.customer_id JOIN users u ON u.id = p.user_id
+       WHERE p.voided_at IS NULL AND p.return_id IS NULL AND p.day BETWEEN ? AND ?`, from, to);
     const row = (day: string, type: string, detail: string, method: Method, received: number | null, spent: number | null, author: string, fee = 0): Cell[] =>
       [date(day), type, detail, METHOD_LABEL[method], received === null ? null : money(received), spent === null ? null : money(spent), fee ? money(fee) : null, author];
     const entries = [
       ...payments.map((p) => ({ ...p, cells: row(p.day, p.kind === 'refund' ? 'Devolução' : 'Pagamento', `Ordem ${osNumber(p.id)}, ${p.customer}`, p.method, p.kind === 'refund' ? null : p.cents, p.kind === 'refund' ? p.cents : null, p.author, p.fee) })),
       ...sales.map((s) => ({ ...s, cells: row(s.day, 'Venda de balcão', `Venda ${s.id}`, s.method, s.cents, null, s.author, s.fee) })),
+      ...receipts.map((r) => ({ ...r, cells: row(r.day, 'Parcela recebida', `Venda ${r.id}, parcela ${r.number}, ${r.customer}`, r.method, r.cents, null, r.author, r.fee) })),
       ...returns.map((r) => ({ ...r, cells: row(r.day, 'Devolução', `Venda ${r.id}`, r.method, null, r.cents, r.author, r.fee) })),
       ...expenses.map((e) => ({ ...e, cells: row(e.day, EXPENSE_LABEL[e.kind], e.description, e.method, null, e.cents, e.author) })),
     ].sort((a, b) => (a.day === b.day ? a.at.localeCompare(b.at) : a.day.localeCompare(b.day)));
@@ -61,12 +66,12 @@ export function registerExportRoutes(api: Hono<{ Variables: { user: User } }>, d
     name: 'Vendas', header: ['Dia', 'Venda', 'Produto', 'Quantidade', 'Valor unitário', 'Total', 'Custo', 'Forma'], widths: [12, 9, 40, 12, 15, 14, 14, 12],
     // Devoluções entram com sinal de menos, para a soma ser a mesma do Resumo.
     rows: all<{ day: string; id: number; description: string; quantity: number; unit: number; cost: number; methods: string | null }>(
-      `SELECT s.day, s.id, i.description, i.quantity, i.unit_cents unit, i.cost_cents cost, (SELECT group_concat(method) FROM sale_payments WHERE sale_id = s.id) methods FROM sales s JOIN sale_items i ON i.sale_id = s.id
+      `SELECT s.day, s.id, i.description, i.quantity, i.unit_cents unit, i.cost_cents cost, (SELECT group_concat(method) FROM (SELECT method FROM sale_payments WHERE sale_id = s.id UNION ALL SELECT DISTINCT 'later' FROM sale_installments WHERE sale_id = s.id)) methods FROM sales s JOIN sale_items i ON i.sale_id = s.id
        WHERE s.voided_at IS NULL AND s.day BETWEEN ? AND ?
        UNION ALL SELECT r.day, r.sale_id, 'Devolvido: ' || i.description, -ri.quantity, i.unit_cents, i.cost_cents * ri.restock, r.method
        FROM sale_returns r JOIN sale_return_items ri ON ri.return_id = r.id JOIN sale_items i ON i.id = ri.sale_item_id WHERE r.voided_at IS NULL AND r.day BETWEEN ? AND ?
        ORDER BY 1, 2`, from, to, from, to)
-      .map((i) => [date(i.day), i.id, i.description, i.quantity, money(i.unit), money(i.quantity * i.unit), money(i.quantity * i.cost), i.methods?.split(',').map((m) => METHOD_LABEL[m as Method]).join(' e ') ?? 'Troca']),
+      .map((i) => [date(i.day), i.id, i.description, i.quantity, money(i.unit), money(i.quantity * i.unit), money(i.quantity * i.cost), i.methods?.split(',').map((m) => (m === 'later' ? 'A prazo' : METHOD_LABEL[m as Method])).join(' e ') ?? 'Troca']),
   });
 
   const orders = (from: string, to: string): Sheet => ({
@@ -76,9 +81,9 @@ export function registerExportRoutes(api: Hono<{ Variables: { user: User } }>, d
     rows: all<{ id: number; createdAt: string; deliveredAt: string; customer: string; document: string; device: string; technician: string | null; quoteStatus: QuoteStatus; fee: number; services: number; parts: number; cost: number; paid: number; commission: number }>(
       `SELECT o.id, o.created_at createdAt, o.delivered_at deliveredAt, c.name customer, c.document, trim(o.device_type || ' ' || o.brand || ' ' || o.model) device, t.name technician,
         o.quote_status quoteStatus, o.diagnostic_fee_cents fee, o.commission_cents commission,
-        (SELECT COALESCE(SUM(quantity * unit_cents), 0) FROM order_items WHERE order_id = o.id AND kind = 'service') services,
-        (SELECT COALESCE(SUM(quantity * unit_cents), 0) FROM order_items WHERE order_id = o.id AND kind = 'part') parts,
-        (SELECT COALESCE(SUM(quantity * cost_cents), 0) FROM order_items WHERE order_id = o.id) cost,
+        (SELECT COALESCE(SUM(quantity * unit_cents), 0) FROM order_lines WHERE order_id = o.id AND kind = 'service') services,
+        (SELECT COALESCE(SUM(quantity * unit_cents), 0) FROM order_lines WHERE order_id = o.id AND kind = 'part') parts,
+        (SELECT COALESCE(SUM(quantity * cost_cents), 0) FROM order_lines WHERE order_id = o.id) cost,
         (SELECT COALESCE(SUM(CASE kind WHEN 'refund' THEN -amount_cents ELSE amount_cents END), 0) FROM payments WHERE order_id = o.id AND voided_at IS NULL) paid
        FROM orders o JOIN customers c ON c.id = o.customer_id LEFT JOIN users t ON t.id = o.technician_id
        WHERE o.status = 'delivered' AND o.delivered_at >= ? AND o.delivered_at < ? ORDER BY o.delivered_at, o.id`, dayStart(from), dayStart(addDays(to, 1)))

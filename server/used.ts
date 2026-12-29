@@ -9,6 +9,7 @@ import { customerChoice, type Customers } from './customers.ts';
 import { transaction } from './db.ts';
 import { body, cents, fail, idParam, localDay, now, queries, required, text } from './http.ts';
 import { addExpense, isDayClosed } from './sales.ts';
+import { checkFree } from './shopping.ts';
 import { moveStock } from './stock.ts';
 
 const DEVICE = `SELECT d.id, d.device_type deviceType, d.brand, d.model, d.serial, d.condition, d.accessories, d.day, d.buy_cents buyCents, d.price_cents priceCents,
@@ -101,7 +102,7 @@ export function registerUsedRoutes(api: Hono<{ Variables: { user: User } }>, db:
   api.post('/used/:id/costs', async (c) => {
     requires(c, 'used');
     const v = await body(c, z.discriminatedUnion('kind', [
-      z.object({ kind: z.literal('part'), partId: z.int(), quantity: z.int().min(1, 'Quantidade inválida.').max(999) }),
+      z.object({ kind: z.literal('part'), partId: z.int(), quantity: z.int().min(1, 'Quantidade inválida.').max(999), useReserved: z.boolean().default(false) }),
       z.object({ kind: z.literal('other'), description: required(200), amountCents: cents.min(1, 'Informe um valor maior que zero.'), method: z.enum(METHODS).nullable() }),
     ]));
     const id = idParam(c);
@@ -111,6 +112,7 @@ export function registerUsedRoutes(api: Hono<{ Variables: { user: User } }>, db:
       const add = (partId: number | null, description: string, quantity: number, amount: number, expense: number | null) =>
         run('INSERT INTO used_costs (device_id, user_id, part_id, description, quantity, amount_cents, expense_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', id, userId, partId, description, quantity, amount, expense, now());
       if (v.kind === 'part') {
+        if (v.useReserved) requires(c, 'stock'); else checkFree(db, v.partId, v.quantity);
         const part = moveStock(db, v.partId, userId, -v.quantity, `Usada no aparelho usado ${id}`);
         add(v.partId, part.name, v.quantity, part.cost * v.quantity, null);
       } else add(null, v.description, 1, v.amountCents, v.method ? pay(userId, `Usado ${id}: ${v.description}`, v.method, v.amountCents) : null);

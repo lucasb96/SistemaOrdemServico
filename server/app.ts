@@ -6,7 +6,7 @@ import { HTTPException } from 'hono/http-exception';
 import { secureHeaders } from 'hono/secure-headers';
 import { z } from 'zod';
 import {
-  can, type CommissionBase, COMMISSION_BASE_LABEL, COMMISSION_BASES, CHECK_LABEL, CHECK_RESULT_LABEL, CHECK_RESULTS, type Checklist, CHECKS, type Customer, dueCents, type Item, MANUAL_STATUSES, MAX_PHOTOS,
+  can, type CommissionBase, COMMISSION_BASE_LABEL, COMMISSION_BASES, CHECK_LABEL, CHECK_RESULT_LABEL, CHECK_RESULTS, type Checklist, CHECKS, chooseItems, type Customer, dueCents, hasOptions, MAX_CARD_INSTALLMENTS, type Item, MANUAL_STATUSES, MAX_PHOTOS,
   money, type PartWait, type Permission, PERMISSION_LABEL, PERMISSIONS, DEFAULT_PERMISSIONS, type OrderDetail, type OrderEvent, type OrderList, orderPix, type OrderSummary, type Photo, type PublicOrder, type Role, ROLE_LABEL, ROLES, type Session, type Shop, STAGE_LABEL, STATUS_LABEL, type Status, statusBlock, totalCents, type Unlock, type User,
 } from '../shared/domain.ts';
 import { DEFAULT_COLOR, isColor } from '../shared/theme.ts';
@@ -16,17 +16,23 @@ import { hashPassword, hashRecoveryCode, hashToken, newRecoveryCode, newToken, v
 import { createAudit, describeChanges, registerAuditRoutes } from './audit.ts';
 import type { Backups } from './backup.ts';
 import { registerBillRoutes } from './bills.ts';
+import { registerCommissionRoutes } from './commissions.ts';
 import { createCustomers, customerChoice, customerSchema, email } from './customers.ts';
 import { transaction } from './db.ts';
 import { registerExportRoutes } from './export.ts';
 import { registerFollowupRoutes, registerMergeRoute } from './followup.ts';
+import { registerGoalRoutes } from './goals.ts';
+import { registerImportRoutes } from './imports.ts';
 import { addDays, body, cents, fail, idParam, localDay, now, queries, required, text } from './http.ts';
 import { parseUnlock, registerIntakeRoutes, signaturesOf, unlockSchema } from './intake.ts';
 import { openBalances, paidCents, paymentsOf, registerAdminRoutes, registerStaffRoutes, syncStock } from './management.ts';
 import { registerInventoryRoutes } from './inventory.ts';
 import type { Network } from './network.ts';
+import { registerPrivacyRoutes } from './privacy.ts';
+import { registerQueueRoute } from './queue.ts';
 import { readSales, yesNo } from './sales.ts';
-import { registerShoppingRoutes } from './shopping.ts';
+import { registerSearchRoute } from './search.ts';
+import { registerShoppingRoutes, reservations } from './shopping.ts';
 import { registerUsedRoutes } from './used.ts';
 
 const COOKIE = 'bancada_session';
@@ -53,6 +59,7 @@ const itemsSchema = z.object({
     kind: z.enum(['service', 'part']), description: required(200),
     quantity: z.int().min(1, 'Quantidade inválida.').max(9999), unitCents: cents,
     partId: z.int().nullable().default(null),
+    choice: text(60).default(''), optional: z.boolean().default(false), chosen: z.boolean().default(true),
   })).max(100),
 });
 const accountSchema = z.object({ name: required(120), email, password });
@@ -64,6 +71,7 @@ const shopSchema = z.object({
   name: required(120), phone: text(30), address: text(200), warrantyDays: z.int().min(0).max(3650), terms: text(4000),
   publicUrl: webUrl('https://minhaloja.com.br').transform((v) => v.replace(/\/+$/, '')),
   commissionBase: z.enum(COMMISSION_BASES).optional(), debitFeeBps: commission.optional(), creditFeeBps: commission.optional(),
+  installmentFees: z.array(commission.nullable()).max(MAX_CARD_INSTALLMENTS - 1).optional(),
   quoteDays: z.int().min(0).max(365).optional(), saleWarrantyDays: z.int().min(0).max(3650).optional(),
   diagnosticFeeCents: cents, pixKeyType: z.enum(PIX_KEY_TYPES), pixKey: text(100), pixCity: text(60),
 }).transform(({ pixKeyType, ...v }, ctx) => {
@@ -90,12 +98,12 @@ type Env = { Variables: { user: User } };
 const SHOP = `SELECT name, phone, address, warranty_days warrantyDays, terms, public_url publicUrl,
   pix_key pixKey, pix_city pixCity, diagnostic_fee_cents diagnosticFeeCents,
   messages, review_url reviewUrl, commission_base commissionBase,
-  debit_fee_bps debitFeeBps, credit_fee_bps creditFeeBps, theme_color themeColor, quote_days quoteDays, sale_warranty_days saleWarrantyDays FROM shop`;
+  debit_fee_bps debitFeeBps, credit_fee_bps creditFeeBps, theme_color themeColor, installment_fees installmentFees, quote_days quoteDays, sale_warranty_days saleWarrantyDays FROM shop`;
 const USER = 'SELECT u.id, u.name, u.email, u.role, u.active, u.commission_bps commissionBps, u.permissions FROM users u';
-const CUSTOMER = 'SELECT id, name, phone, email, document, notes, created_at createdAt FROM customers';
+const CUSTOMER = 'SELECT id, name, phone, email, document, notes, created_at createdAt, erased_at erasedAt FROM customers';
 const SUMMARY = `SELECT o.id, o.status, o.device_type deviceType, o.brand, o.model, c.name customerName, c.phone customerPhone,
   o.due_date dueDate, o.created_at createdAt,
-  (SELECT COALESCE(SUM(quantity * unit_cents), 0) FROM order_items WHERE order_id = o.id) totalCents, t.name technicianName, o.technician_id technicianId, o.quote_until quoteUntil
+  (SELECT COALESCE(SUM(quantity * unit_cents), 0) FROM order_lines WHERE order_id = o.id) totalCents, t.name technicianName, o.technician_id technicianId, o.quote_until quoteUntil
   FROM orders o JOIN customers c ON c.id = o.customer_id LEFT JOIN users t ON t.id = o.technician_id`;
 
 export function createApp(db: DatabaseSync, backups?: Backups, network?: Network) {
@@ -106,8 +114,8 @@ export function createApp(db: DatabaseSync, backups?: Backups, network?: Network
   const toUser = (row: UserRow): User => ({ ...row, active: Boolean(row.active), permissions: row.role === 'admin' ? [...PERMISSIONS] : JSON.parse(row.permissions) as Permission[] });
   const customers = createCustomers(db);
   const shop = (): Shop => {
-    const row = get<Omit<Shop, 'messages'> & { messages: string }>(SHOP)!;
-    return { ...row, messages: { ...DEFAULT_MESSAGES, ...JSON.parse(row.messages) as Partial<Messages> } };
+    const row = get<Omit<Shop, 'messages' | 'installmentFees'> & { messages: string; installmentFees: string }>(SHOP)!;
+    return { ...row, installmentFees: JSON.parse(row.installmentFees) as (number | null)[], messages: { ...DEFAULT_MESSAGES, ...JSON.parse(row.messages) as Partial<Messages> } };
   };
   const hasUsers = () => get('SELECT 1 FROM users LIMIT 1') !== undefined;
 
@@ -144,7 +152,28 @@ export function createApp(db: DatabaseSync, backups?: Backups, network?: Network
       orderId, userId, message, isPublic ? 1 : 0, now());
 
   const itemsOf = (orderId: number) =>
-    all<Item>('SELECT kind, description, quantity, unit_cents unitCents, part_id partId FROM order_items WHERE order_id = ? ORDER BY id', orderId);
+    all<Item>('SELECT id, kind, description, quantity, unit_cents unitCents, part_id partId, choice, optional, chosen FROM order_items WHERE order_id = ? ORDER BY id', orderId)
+      .map((i) => ({ ...i, optional: Boolean(i.optional), chosen: Boolean(i.chosen) }));
+
+  /** Grava o que o cliente escolheu entre as opções e devolve o texto para o histórico. */
+  function saveChoice(orderId: number, ids: number[] | undefined) {
+    const items = itemsOf(orderId);
+    if (!hasOptions(items)) return '';
+    const chosen = ids ? chooseItems(items, ids) : items;
+    if (typeof chosen === 'string') return fail(400, chosen);
+    for (const i of chosen) run('UPDATE order_items SET chosen = ? WHERE id = ?', i.chosen ? 1 : 0, i.id);
+    return `. Escolhido: ${chosen.filter((i) => i.chosen).map((i) => i.description).join(', ')}. Total: ${money(totalCents(chosen))}`;
+  }
+  const reservationsOf = (orderId: number) => reservations(db).filter((r) => r.orderId === orderId).map(({ orderId: _order, ...r }) => r);
+  /** Na aprovação, a equipe já fica sabendo o que está separado e o que falta comprar. */
+  function noteReservations(orderId: number, userId: number | null) {
+    const parts = reservationsOf(orderId);
+    const names = (list: string[]) => list.join(', ');
+    const held = names(parts.filter((p) => p.covered > 0).map((p) => `${p.covered} × ${p.name}`));
+    const missing = names(parts.filter((p) => p.covered < p.needed).map((p) => `${p.needed - p.covered} × ${p.name}`));
+    if (held) addEvent(orderId, userId, `Peças separadas no estoque: ${held}`, false);
+    if (missing) addEvent(orderId, userId, `Falta comprar: ${missing}`, false);
+  }
 
   const photosOf = (orderId: number) =>
     all<Photo>('SELECT id, stage, created_at createdAt FROM photos WHERE order_id = ? ORDER BY id', orderId);
@@ -155,18 +184,19 @@ export function createApp(db: DatabaseSync, backups?: Backups, network?: Network
     return c.body(photo.jpeg, 200, { 'Content-Type': 'image/jpeg' });
   };
 
-  type OrderRow = Omit<OrderDetail, 'customer' | 'items' | 'events' | 'photos' | 'payments' | 'signatures' | 'warrantyOrders'> & { customerId: number };
+  type OrderRow = Omit<OrderDetail, 'customer' | 'items' | 'events' | 'photos' | 'payments' | 'signatures' | 'warrantyOrders' | 'reservations'> & { customerId: number };
   const ORDER = `SELECT id, customer_id customerId, token, status, device_type deviceType, brand, model, serial, accessories,
     condition, reported_issue reportedIssue, diagnosis, due_date dueDate, quote_status quoteStatus, quote_version quoteVersion,
     created_at createdAt, delivered_at deliveredAt, technician_id technicianId, warranty_of warrantyOf, warranty_until warrantyUntil,
-    diagnostic_fee_cents diagnosticFeeCents, checklist, unlock,
+    diagnostic_fee_cents diagnosticFeeCents, checklist, checklist_out checklistOut, unlock,
     part_description partDescription, part_supplier partSupplier, part_eta partEta, quote_until quoteUntil FROM orders`;
   const findOrder = (where: string, arg: string | number): OrderRow | undefined => {
-    const found = get<Omit<OrderRow, 'checklist' | 'unlock' | 'partWait'> & { checklist: unknown; unlock: unknown; partDescription: string; partSupplier: string; partEta: string | null }>(`${ORDER} WHERE ${where} = ?`, arg);
+    const found = get<Omit<OrderRow, 'checklist' | 'checklistOut' | 'unlock' | 'partWait'> & { checklist: unknown; checklistOut: unknown; unlock: unknown; partDescription: string; partSupplier: string; partEta: string | null }>(`${ORDER} WHERE ${where} = ?`, arg);
     if (!found) return undefined;
     const { partDescription: description, partSupplier: supplier, partEta: eta, ...row } = found;
     const partWait: PartWait | null = row.status === 'waiting_part' ? { description, supplier, eta } : null;
-    return { ...row, partWait, checklist: row.checklist ? JSON.parse(String(row.checklist)) as Checklist : null, unlock: parseUnlock(row.unlock) as Unlock | null };
+    const parse = (stored: unknown) => (stored ? JSON.parse(String(stored)) as Checklist : null);
+    return { ...row, partWait, checklist: parse(row.checklist), checklistOut: parse(row.checklistOut), unlock: parseUnlock(row.unlock) as Unlock | null };
   };
   const orderRow = (id: number) => findOrder('id', id) ?? fail(404, 'Ordem não encontrada.');
 
@@ -180,6 +210,7 @@ export function createApp(db: DatabaseSync, backups?: Backups, network?: Network
       customer: get<Customer>(`${CUSTOMER} WHERE id = ?`, customerId)!,
       items: itemsOf(id),
       photos: photosOf(id),
+      reservations: reservationsOf(id),
       signatures: signaturesOf(db, id),
       payments: paymentsOf(db, id),
       warrantyOrders: all<{ id: number }>('SELECT id FROM orders WHERE warranty_of = ? ORDER BY id', id).map((w) => w.id),
@@ -199,9 +230,10 @@ export function createApp(db: DatabaseSync, backups?: Backups, network?: Network
   const api = new Hono<Env>();
   const isUpload = (c: Context) => c.req.method === 'POST' && /^\/api\/orders\/\d+\/photos\/(in|out)$/.test(c.req.path);
   const limit = (maxSize: number) => bodyLimit({ maxSize, onError: () => fail(400, 'Conteúdo muito grande.') });
+  const isImport = (c: Context) => c.req.path.startsWith('/api/admin/import/');
   const jsonLimit = limit(256 * 1024);
   const photoLimit = limit(5 * 1024 * 1024);
-  api.use((c, next) => (isUpload(c) ? photoLimit : jsonLimit)(c, next));
+  api.use((c, next) => (isUpload(c) || isImport(c) ? photoLimit : jsonLimit)(c, next));
   api.use(async (c, next) => {
     c.header('Cache-Control', 'no-store');
     // Exigir JSON ou JPEG obriga o navegador a fazer preflight, o que barra CSRF vindo de outros sites.
@@ -217,7 +249,7 @@ export function createApp(db: DatabaseSync, backups?: Backups, network?: Network
       needsRecovery: user?.role === 'admin' && get("SELECT 1 FROM users WHERE id = ? AND recovery_hash = ''", user.id) !== undefined };
     // Visitantes só precisam do nome da loja.
     if (!user) session.shop = { name: session.shop.name, phone: '', address: '', warrantyDays: 0, terms: '', publicUrl: '', pixKey: '', pixCity: '', diagnosticFeeCents: 0,
-      messages: DEFAULT_MESSAGES, reviewUrl: '', commissionBase: 'total', debitFeeBps: 0, creditFeeBps: 0, themeColor: session.shop.themeColor, quoteDays: 0, saleWarrantyDays: 0 };
+      messages: DEFAULT_MESSAGES, reviewUrl: '', commissionBase: 'total', debitFeeBps: 0, creditFeeBps: 0, themeColor: session.shop.themeColor, installmentFees: [], quoteDays: 0, saleWarrantyDays: 0 };
     return c.json(session);
   });
 
@@ -285,7 +317,7 @@ export function createApp(db: DatabaseSync, backups?: Backups, network?: Network
       dueDate: o.dueDate, createdAt: o.createdAt, quoteStatus: o.quoteStatus, quoteVersion: o.quoteVersion, quoteUntil: o.quoteStatus === 'sent' ? o.quoteUntil : null,
       items: quoted ? itemsOf(o.id).map(({ partId: _part, ...item }) => item) : [],
       dueCents: due, paidCents: paid, warrantyUntil: o.warrantyUntil,
-      diagnosticFeeCents: o.diagnosticFeeCents, checklist: o.checklist,
+      diagnosticFeeCents: o.diagnosticFeeCents, checklist: o.checklist, checklistOut: o.checklistOut,
       // Antes da resposta ao orçamento ainda não há o que pagar.
       pix: o.quoteStatus === 'sent' ? null : orderPix(store, o.id, due - paid),
       photos: photosOf(o.id),
@@ -298,14 +330,16 @@ export function createApp(db: DatabaseSync, backups?: Backups, network?: Network
   api.get('/public/:token/photos/:photo', (c) => sendPhoto(c, byToken(c.req.param('token')).id, idParam(c, 'photo')));
 
   api.post('/public/:token/decision', async (c) => {
-    const v = await body(c, z.object({ decision: z.enum(['approved', 'rejected']), name: required(120), version: z.int() }));
+    const v = await body(c, z.object({ decision: z.enum(['approved', 'rejected']), name: required(120), version: z.int(), chosen: z.array(z.int()).max(100).optional() }));
     transaction(db, () => {
       const o = byToken(c.req.param('token'));
       if (o.quoteStatus !== 'sent' || o.quoteVersion !== v.version)
         fail(409, 'Este orçamento mudou ou já foi respondido. Atualize a página.');
       if (o.quoteUntil && o.quoteUntil < localDay()) fail(409, 'Este orçamento venceu. Fale com a loja para renovar.');
       run('UPDATE orders SET quote_status = ?, status = ?, quote_decided_at = ? WHERE id = ?', v.decision, v.decision, now(), o.id);
-      addEvent(o.id, null, `Orçamento ${v.decision === 'approved' ? 'aprovado' : 'recusado'} pelo link por ${v.name}`, true);
+      const choice = v.decision === 'approved' ? saveChoice(o.id, v.chosen) : '';
+      addEvent(o.id, null, `Orçamento ${v.decision === 'approved' ? 'aprovado' : 'recusado'} pelo link por ${v.name}${choice}`, true);
+      noteReservations(o.id, null);
     });
     return c.json({ ok: true });
   });
@@ -320,13 +354,15 @@ export function createApp(db: DatabaseSync, backups?: Backups, network?: Network
     (get<{ name: string }>("SELECT name FROM users WHERE id = ? AND active = 1 AND role <> 'attendant'", id) ?? fail(400, 'Funcionário não encontrado.')).name;
   api.get('/team', (c) => c.json(all("SELECT id, name FROM users WHERE active = 1 AND role <> 'attendant' ORDER BY name COLLATE NOCASE")));
 
+  registerSearchRoute(api, db);
+  registerQueueRoute(api, db, SUMMARY);
   registerFollowupRoutes(api, db, { summary: SUMMARY, orderDetail, addEvent });
   api.get('/customers', (c) => {
     const q = c.req.query('q')?.trim() ?? '';
     const like = `%${q.replace(/[\\%_]/g, '\\$&')}%`;
     const digits = q.replace(/\D/g, '');
     return c.json(all<Customer>(
-      `${CUSTOMER} WHERE name LIKE ? ESCAPE '\\' OR (? <> '' AND ${digitsOf('phone')} LIKE ?) ORDER BY name COLLATE NOCASE LIMIT 100`,
+      `${CUSTOMER} WHERE erased_at IS NULL AND (name LIKE ? ESCAPE '\\' OR (? <> '' AND ${digitsOf('phone')} LIKE ?)) ORDER BY name COLLATE NOCASE LIMIT 100`,
       like, digits, `%${digits}%`));
   });
   api.post('/customers', async (c) => {
@@ -340,7 +376,7 @@ export function createApp(db: DatabaseSync, backups?: Backups, network?: Network
   });
   api.put('/customers/:id', async (c) => {
     const v = await body(c, customerSchema);
-    const { changes } = run('UPDATE customers SET name = ?, phone = ?, email = ?, document = ?, notes = ? WHERE id = ?',
+    const { changes } = run('UPDATE customers SET name = ?, phone = ?, email = ?, document = ?, notes = ? WHERE id = ? AND erased_at IS NULL',
       v.name, v.phone, v.email, v.document, v.notes, idParam(c));
     if (!changes) fail(404, 'Cliente não encontrado.');
     return c.json({ ok: true });
@@ -405,6 +441,7 @@ export function createApp(db: DatabaseSync, backups?: Backups, network?: Network
     const { technicianId } = await body(c, z.object({ technicianId: z.int().nullable() }));
     const { id } = orderRow(idParam(c));
     const name = technicianId ? technicianName(technicianId) : 'ninguém';
+    if (get('SELECT 1 FROM orders WHERE id = ? AND commission_payment_id IS NOT NULL', id)) fail(409, 'A comissão desta ordem já foi paga. Cancele o pagamento em Comissões para trocar o responsável.');
     run('UPDATE orders SET technician_id = ? WHERE id = ?', technicianId, id);
     updateCommission(id);
     addEvent(id, c.var.user.id, `Responsável: ${name}`, false);
@@ -422,6 +459,19 @@ export function createApp(db: DatabaseSync, backups?: Backups, network?: Network
     return c.json(orderDetail(id));
   });
 
+  /** Os mesmos testes da entrada, feitos antes de entregar. */
+  api.put('/orders/:id/checklist/out', async (c) => {
+    const next = await body(c, checklistSchema);
+    const id = idParam(c);
+    transaction(db, () => {
+      const o = orderRow(id);
+      if (isClosed(o)) fail(409, 'Esta ordem já foi encerrada.');
+      if (JSON.stringify(o.checklistOut) === JSON.stringify(next)) return;
+      run('UPDATE orders SET checklist_out = ? WHERE id = ?', JSON.stringify(next), id);
+      addEvent(id, c.var.user.id, o.checklistOut ? 'Verificação da saída refeita' : 'Verificação da saída registrada', true);
+    });
+    return c.json(orderDetail(id));
+  });
   api.put('/orders/:id/checklist', async (c) => {
     const next = await body(c, checklistSchema);
     const id = idParam(c);
@@ -456,6 +506,8 @@ export function createApp(db: DatabaseSync, backups?: Backups, network?: Network
 
   /** A comissão fica gravada na entrega, para uma mudança de percentual não alterar meses anteriores. */
   function updateCommission(id: number) {
+    // Depois de paga, a comissão não muda mais, nem se a ordem for reaberta.
+    if (get('SELECT 1 FROM orders WHERE id = ? AND commission_payment_id IS NOT NULL', id)) return;
     const o = orderRow(id);
     const bps = o.status === 'delivered' && o.quoteStatus !== 'rejected' && o.technicianId
       ? get<{ bps: number }>('SELECT commission_bps bps FROM users WHERE id = ?', o.technicianId)!.bps : 0;
@@ -494,12 +546,17 @@ export function createApp(db: DatabaseSync, backups?: Backups, network?: Network
       if (isClosed(o)) fail(409, 'Esta ordem já foi encerrada.');
       if (o.quoteStatus !== 'none') fail(409, 'Reabra o orçamento para alterar os itens.');
       run('DELETE FROM order_items WHERE order_id = ?', id);
+      // Cada grupo tem um item valendo: o indicado pela loja ou, sem indicação, o primeiro.
+      const groups = Map.groupBy(v.items.filter((i) => i.choice), (i) => i.choice.toLowerCase());
+      for (const [, options] of groups) if (options.length < 2) fail(400, `Adicione outra opção de ${options[0]!.choice}, ou deixe o item como fixo.`);
       for (const item of v.items) {
+        const group = groups.get(item.choice.toLowerCase());
+        const chosen = group ? (group.find((i) => i.chosen) ?? group[0]) === item : !item.optional || item.chosen;
         // Guarda o custo de agora, para mudanças futuras não alterarem relatórios antigos.
         const cost = item.partId === null ? 0
           : (get<{ cost: number }>('SELECT cost_cents cost FROM parts WHERE id = ?', item.partId) ?? fail(400, 'Peça não encontrada no estoque.')).cost;
-        run('INSERT INTO order_items (order_id, kind, description, quantity, unit_cents, part_id, cost_cents) VALUES (?, ?, ?, ?, ?, ?, ?)',
-          id, item.partId === null ? item.kind : 'part', item.description, item.quantity, item.unitCents, item.partId, cost);
+        run('INSERT INTO order_items (order_id, kind, description, quantity, unit_cents, part_id, cost_cents, choice, optional, chosen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+          id, item.partId === null ? item.kind : 'part', item.description, item.quantity, item.unitCents, item.partId, cost, group?.[0]!.choice ?? '', item.optional && !group ? 1 : 0, chosen ? 1 : 0);
       }
       updateStock(id, c.var.user.id);
     });
@@ -507,7 +564,7 @@ export function createApp(db: DatabaseSync, backups?: Backups, network?: Network
   });
 
   api.post('/orders/:id/quote', async (c) => {
-    const { action } = await body(c, z.object({ action: z.enum(['send', 'approve', 'reject', 'reopen', 'renew']) }));
+    const { action, chosen } = await body(c, z.object({ action: z.enum(['send', 'approve', 'reject', 'reopen', 'renew']), chosen: z.array(z.int()).max(100).optional() }));
     const id = idParam(c);
     const userId = c.var.user.id;
     transaction(db, () => {
@@ -532,7 +589,9 @@ export function createApp(db: DatabaseSync, backups?: Backups, network?: Network
         if (o.quoteStatus !== 'sent') fail(409, 'Não há orçamento aguardando resposta.');
         const result = action === 'approve' ? 'approved' : 'rejected';
         run('UPDATE orders SET quote_status = ?, status = ?, quote_decided_at = ? WHERE id = ?', result, result, now(), id);
-        addEvent(id, userId, `Orçamento ${action === 'approve' ? 'aprovado' : 'recusado'} pelo cliente, registrado pela loja`, true);
+        const choice = action === 'approve' ? saveChoice(id, chosen) : '';
+        addEvent(id, userId, `Orçamento ${action === 'approve' ? 'aprovado' : 'recusado'} pelo cliente, registrado pela loja${choice}`, true);
+        noteReservations(id, userId);
       }
       updateStock(id, userId);
     });
@@ -625,6 +684,10 @@ export function createApp(db: DatabaseSync, backups?: Backups, network?: Network
   });
   const report = registerAdminRoutes(api, db, audit);
   registerBillRoutes(api, db, audit);
+  registerCommissionRoutes(api, db, audit);
+  registerGoalRoutes(api, db, report, audit);
+  registerImportRoutes(api, db, { audit, customers });
+  registerPrivacyRoutes(api, db, { audit, orderDetail });
   registerAuditRoutes(api, db);
   registerMergeRoute(api, db, audit);
   registerExportRoutes(api, db, report, shop);
@@ -663,14 +726,16 @@ export function createApp(db: DatabaseSync, backups?: Backups, network?: Network
     const v = await body(c, shopSchema);
     const before = shop();
     run(`UPDATE shop SET name = ?, phone = ?, address = ?, warranty_days = ?, terms = ?, public_url = ?, pix_key = ?, pix_city = ?, diagnostic_fee_cents = ?, commission_base = COALESCE(?, commission_base),
-      debit_fee_bps = COALESCE(?, debit_fee_bps), credit_fee_bps = COALESCE(?, credit_fee_bps), quote_days = COALESCE(?, quote_days), sale_warranty_days = COALESCE(?, sale_warranty_days)`,
-      v.name, v.phone, v.address, v.warrantyDays, v.terms, v.publicUrl, v.pixKey, v.pixCity, v.diagnosticFeeCents, v.commissionBase ?? null, v.debitFeeBps ?? null, v.creditFeeBps ?? null, v.quoteDays ?? null, v.saleWarrantyDays ?? null);
+      debit_fee_bps = COALESCE(?, debit_fee_bps), credit_fee_bps = COALESCE(?, credit_fee_bps), quote_days = COALESCE(?, quote_days), sale_warranty_days = COALESCE(?, sale_warranty_days), installment_fees = COALESCE(?, installment_fees)`,
+      v.name, v.phone, v.address, v.warrantyDays, v.terms, v.publicUrl, v.pixKey, v.pixCity, v.diagnosticFeeCents, v.commissionBase ?? null, v.debitFeeBps ?? null, v.creditFeeBps ?? null, v.quoteDays ?? null, v.saleWarrantyDays ?? null, v.installmentFees ? JSON.stringify(v.installmentFees) : null);
     const changed = describeChanges(before, shop(), {
       name: ['Nome da loja'], phone: ['Telefone'], address: ['Endereço'], warrantyDays: ['Garantia em dias'], publicUrl: ['Endereço na internet'], pixKey: ['Chave Pix'], pixCity: ['Cidade'],
       diagnosticFeeCents: ['Taxa de diagnóstico', money], debitFeeBps: ['Taxa do débito', percent], creditFeeBps: ['Taxa do crédito', percent], quoteDays: ['Validade do orçamento em dias'], saleWarrantyDays: ['Garantia da venda em dias'],
       commissionBase: ['Base da comissão', (b: CommissionBase) => COMMISSION_BASE_LABEL[b].toLowerCase()], terms: ['Condições impressas', (t: string) => (t ? `texto com ${t.length} letras` : 'vazio')],
     });
-    if (changed) audit(c.var.user.id, 'settings', changed);
+    const fees = v.installmentFees?.flatMap((fee, i) => ((before.installmentFees[i] ?? null) === fee ? [] : [`${i + 2}x: ${fee === null ? 'sem taxa própria' : percent(fee)}`])) ?? [];
+    const changes = [changed, fees.length && `Taxa do crédito em ${fees.join(', ')}`].filter(Boolean).join('; ');
+    if (changes) audit(c.var.user.id, 'settings', changes);
     return c.json(shop());
   });
   api.put('/admin/theme', async (c) => {

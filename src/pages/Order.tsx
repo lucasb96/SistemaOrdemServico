@@ -1,7 +1,7 @@
 import { Copy, ExternalLink, Plus, Printer, QrCode, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
-import { MANUAL_STATUSES, type ManualStatus, type OrderDetail, type Part, type Service, type Status, STATUS_LABEL, statusBlock, totalCents } from '../../shared/domain.ts';
+import { hasOptions, type Item, pickItem, MANUAL_STATUSES, type ManualStatus, type OrderDetail, type Part, type Service, type Status, STATUS_LABEL, statusBlock, totalCents } from '../../shared/domain.ts';
 import type { MessageKind } from '../../shared/messages.ts';
 import { useSession } from '../App.tsx';
 import { api, centsToInput, deviceName, feeText, formatDate, isExpired, formatDateTime, formValues, isLate, isLocalUrl, money, osNumber, parseMoney, readMoney, toast, today, trackingUrl, useAction, useGet } from '../lib.ts';
@@ -64,6 +64,7 @@ function Progress({ order, onChange }: Props) {
     if (status === 'canceled' && !confirm('Cancelar esta ordem? Peças já retiradas voltam ao estoque.')) return;
     const balance = balanceOf(order);
     if (status === 'delivered' && balance > 0 && !confirm(`Ainda falta receber ${money(balance)}. Entregar mesmo assim?`)) return;
+    if (status === 'delivered' && order.checklist && !order.checklistOut && !confirm('A verificação da saída não foi feita. Sem ela, não há como provar que o aparelho saiu funcionando. Entregar mesmo assim?')) return;
     void run(async () => onChange(await api('POST', `/orders/${order.id}/status`, { status })), status === 'canceled' ? 'Ordem cancelada' : `Situação: ${STATUS_LABEL[status]}`);
   };
   const next = NEXT[order.status];
@@ -135,29 +136,33 @@ function Warranty({ order }: { order: OrderDetail }) {
   );
 }
 
-interface Draft { key: number; kind: 'service' | 'part'; description: string; quantity: string; price: string; partId: number | null }
+interface Draft { key: number; kind: 'service' | 'part'; description: string; quantity: string; price: string; partId: number | null; /** Fixo, opcional ou uma das opções do grupo `choice`. */ mode: 'fixed' | 'optional' | 'choice'; choice: string; chosen: boolean }
 let nextKey = 0;
-const blank = (): Draft => ({ key: nextKey++, kind: 'service', description: '', quantity: '1', price: '', partId: null });
+const FIXED = { mode: 'fixed', choice: '', chosen: true } as const;
+const blank = (): Draft => ({ key: nextKey++, kind: 'service', description: '', quantity: '1', price: '', partId: null, ...FIXED });
 
 function Quote({ order, onChange }: Props) {
   const { busy, error, run } = useAction();
   const editable = order.quoteStatus === 'none' && order.status !== 'delivered' && order.status !== 'canceled';
   const [rows, setRows] = useState<Draft[]>(() => order.items.length
-    ? order.items.map((i) => ({ key: nextKey++, kind: i.kind, description: i.description, quantity: String(i.quantity), price: centsToInput(i.unitCents), partId: i.partId }))
+    ? order.items.map((i) => ({ key: nextKey++, kind: i.kind, description: i.description, quantity: String(i.quantity), price: centsToInput(i.unitCents), partId: i.partId, mode: i.choice ? 'choice' as const : i.optional ? 'optional' as const : 'fixed' as const, choice: i.choice, chosen: i.chosen }))
     : [blank()]);
+  const [picked, setPicked] = useState(order.items);
   const parts = useGet<Part[]>('/parts');
   const services = useGet<Service[]>('/services');
   const add = (...drafts: Omit<Draft, 'key'>[]) => { setRows((all) => [...all.filter((r) => r.description.trim() || r.price.trim()), ...drafts.map((d) => ({ ...d, key: nextKey++ }))]); };
-  const partDraft = (p: Part) => ({ kind: 'part' as const, description: p.name, quantity: '1', price: centsToInput(p.priceCents), partId: p.id });
-  const act = (action: string) => run(async () => onChange(await api('POST', `/orders/${order.id}/quote`, { action })));
+  const partDraft = (p: Part) => ({ kind: 'part' as const, description: p.name, quantity: '1', price: centsToInput(p.priceCents), partId: p.id, ...FIXED });
+  const choosing = order.quoteStatus === 'sent' && hasOptions(order.items);
+  const act = (action: string) => run(async () => onChange(await api('POST', `/orders/${order.id}/quote`, { action, ...(action === 'approve' && choosing && { chosen: picked.filter((i) => i.chosen).map((i) => i.id) }) })));
 
   if (!editable) return (
     <section className="card stack">
       <h2>Orçamento</h2>
-      <ItemList order={order} />
+      {choosing ? <><p className="muted">O cliente escolhe pelo link. Se ele responder para você, marque a escolha aqui e registre a aprovação.</p><ChooseItems items={picked} onPick={(id) => setPicked(pickItem(picked, id))} /></> : <ItemList order={order} />}
+      <Reserved order={order} />
       {order.quoteStatus === 'sent' && order.quoteUntil && <p className={isExpired(order) ? 'note' : 'muted'}>{isExpired(order) ? `Venceu em ${formatDate(order.quoteUntil)}. O cliente não consegue mais aprovar pelo link. Confira os preços e renove, ou registre a resposta aqui.` : `Vale até ${formatDate(order.quoteUntil)}.`}</p>}
       {order.quoteStatus === 'sent' && <div className="actions">
-        <button className="btn primary" disabled={busy} onClick={() => act('approve')}>Cliente aprovou</button>
+        <button className="btn primary" disabled={busy || !picked.some((i) => i.chosen)} onClick={() => act('approve')}>Cliente aprovou{choosing && ` ${money(totalCents(picked))}`}</button>
         <button className="btn" disabled={busy} onClick={() => act('reject')}>Cliente recusou</button>
         {order.quoteUntil && <button className="btn" disabled={busy} onClick={() => act('renew')}>Renovar prazo</button>}
       </div>}
@@ -169,8 +174,13 @@ function Quote({ order, onChange }: Props) {
 
   const change = (key: number, patch: Partial<Draft>) => { setRows((all) => all.map((r) => (r.key === key ? { ...r, ...patch } : r))); };
   const filled = rows.filter((r) => r.description.trim() || r.price.trim());
-  const valid = (r: Draft) => r.description.trim() !== '' && /^[1-9]\d{0,3}$/.test(r.quantity) && parseMoney(r.price) !== null;
-  const items = filled.filter(valid).map((r) => ({ kind: r.kind, description: r.description, quantity: Number(r.quantity), unitCents: parseMoney(r.price)!, partId: r.partId }));
+  const groupOf = (r: Draft) => (r.mode === 'choice' ? r.choice.trim().toLowerCase() : '');
+  const valid = (r: Draft) => (r.mode !== 'choice' || groupOf(r) !== '') && r.description.trim() !== '' && /^[1-9]\d{0,3}$/.test(r.quantity) && parseMoney(r.price) !== null;
+  const items = filled.filter(valid).map((r) => ({ kind: r.kind, description: r.description, quantity: Number(r.quantity), unitCents: parseMoney(r.price)!, partId: r.partId,
+    choice: r.mode === 'choice' ? r.choice.trim() : '', optional: r.mode === 'optional',
+    // No total entra o item indicado de cada grupo, ou o primeiro.
+    chosen: r.mode === 'choice' ? (filled.find((x) => groupOf(x) === groupOf(r) && x.chosen) ?? filled.find((x) => groupOf(x) === groupOf(r))) === r : r.mode === 'fixed' || r.chosen }));
+  const alone = filled.find((r) => groupOf(r) && filled.filter((x) => groupOf(x) === groupOf(r)).length < 2);
   const complete = items.length === filled.length;
   const save = () => api<OrderDetail>('PUT', `/orders/${order.id}/items`, { items });
 
@@ -185,6 +195,10 @@ function Quote({ order, onChange }: Props) {
             <input aria-label="Quantidade" inputMode="numeric" value={r.quantity} onChange={(e) => change(r.key, { quantity: e.target.value })} />
             <input aria-label="Valor unitário em reais" inputMode="decimal" placeholder="0,00" value={r.price} onChange={(e) => change(r.key, { price: e.target.value })} />
             <button className="icon-btn" aria-label={`Remover item ${i + 1}`} onClick={() => { setRows((all) => all.filter((x) => x.key !== r.key)); }}><Trash2 aria-hidden /></button>
+            <div className="item-choice"><select aria-label="O cliente pode escolher?" value={r.mode} onChange={(e) => { const mode = e.target.value as Draft['mode']; change(r.key, { mode, chosen: mode !== 'choice', choice: r.choice || rows.find((x) => x.mode === 'choice')?.choice || '' }); }}>
+              <option value="fixed">Sempre incluído</option><option value="optional">Cliente pode tirar</option><option value="choice">Uma das opções de…</option></select>
+              {r.mode === 'choice' && <input aria-label="Nome da escolha" placeholder="Tela" maxLength={60} value={r.choice} onChange={(e) => change(r.key, { choice: e.target.value })} />}
+              {r.mode === 'choice' && <label className="check"><input type="radio" name={`suggest-${groupOf(r)}`} checked={(rows.find((x) => groupOf(x) === groupOf(r) && x.chosen) ?? rows.find((x) => groupOf(x) === groupOf(r))) === r} onChange={() => setRows((all) => all.map((x) => (x.mode === 'choice' && groupOf(x) === groupOf(r) ? { ...x, chosen: x.key === r.key } : x)))} />Sugerida</label>}</div>
           </div>
         ))}
       </div>
@@ -193,7 +207,7 @@ function Quote({ order, onChange }: Props) {
           const service = services.data?.find((s) => s.id === Number(e.target.value));
           if (!service) return;
           const part = parts.data?.find((p) => p.id === service.partId);
-          add(...(part ? [partDraft(part)] : []), { kind: 'service', description: service.name, quantity: '1', price: centsToInput(service.priceCents), partId: null });
+          add(...(part ? [partDraft(part)] : []), { kind: 'service', description: service.name, quantity: '1', price: centsToInput(service.priceCents), partId: null, ...FIXED });
         }}><option value="">Serviço pronto…</option>{services.data.filter((s) => s.active).map((s) => {
           const part = parts.data?.find((p) => p.id === s.partId);
           return <option key={s.id} value={s.id}>{s.name}, {money(s.priceCents + (part?.priceCents ?? 0))}{part && ' com a peça'}</option>;
@@ -201,12 +215,14 @@ function Quote({ order, onChange }: Props) {
         {parts.data?.some((p) => p.active) && <select className="from-stock" aria-label="Adicionar peça do estoque" value="" onChange={(e) => {
           const part = parts.data?.find((p) => p.id === Number(e.target.value));
           if (part) add(partDraft(part));
-        }}><option value="">Peça do estoque…</option>{parts.data.filter((p) => p.active).map((p) => <option key={p.id} value={p.id}>{p.name} ({p.quantity} em estoque)</option>)}</select>}</div>
+        }}><option value="">Peça do estoque…</option>{parts.data.filter((p) => p.active).map((p) => <option key={p.id} value={p.id}>{p.name} ({p.quantity} em estoque{p.reserved > 0 && `, ${p.reserved} ${p.reserved === 1 ? 'reservada' : 'reservadas'}`})</option>)}</select>}</div>
         <strong className="total">{money(totalCents(items))}</strong></div>
+      {alone && <p className="field-error" role="status">Adicione outra opção de {alone.choice.trim()}, ou deixe o item como sempre incluído.</p>}
+      {filled.some((r) => r.mode !== 'fixed') && !alone && <p className="muted">O total usa a opção sugerida e os itens que podem ser tirados. O cliente vê os preços e escolhe pelo link.</p>}
       {!complete && <p className="muted">Preencha descrição, quantidade e valor de cada item para salvar.</p>}
       <div className="actions">
-        <button className="btn primary" disabled={busy || !complete || !items.length} onClick={() => run(async () => { await save(); onChange(await api('POST', `/orders/${order.id}/quote`, { action: 'send' })); }, 'Orçamento liberado para o cliente')}>Liberar para aprovação</button>
-        <button className="btn" disabled={busy || !complete} onClick={() => run(async () => { onChange(await save()); }, 'Rascunho salvo')}>Salvar rascunho</button>
+        <button className="btn primary" disabled={busy || !complete || !!alone || !items.length} onClick={() => run(async () => { await save(); onChange(await api('POST', `/orders/${order.id}/quote`, { action: 'send' })); }, 'Orçamento liberado para o cliente')}>Liberar para aprovação</button>
+        <button className="btn" disabled={busy || !complete || !!alone} onClick={() => run(async () => { onChange(await save()); }, 'Rascunho salvo')}>Salvar rascunho</button>
       </div>
       <Alert error={error} />
     </section>
@@ -240,11 +256,40 @@ function Fee({ order, onChange }: Props) {
   );
 }
 
-export function ItemList({ order }: { order: { items: Omit<OrderDetail['items'][number], 'partId'>[] } }) {
+/** Peças que a ordem aprovada espera: separadas no estoque ou a comprar. */
+function Reserved({ order }: { order: OrderDetail }) {
+  const held = order.reservations.filter((r) => r.covered > 0);
+  const missing = order.reservations.filter((r) => r.covered < r.needed);
+  if (!order.reservations.length) return null;
+  return <div className="note">{held.length > 0 && <p>Separadas no estoque para esta ordem: {held.map((r) => `${r.covered} × ${r.name}`).join(', ')}.</p>}
+    {missing.length > 0 && <p>Falta comprar: {missing.map((r) => `${r.needed - r.covered} × ${r.name}`).join(', ')}. <Link to="/compras">Ver lista de compras</Link></p>}</div>;
+}
+
+type Choosable = Omit<Item, 'partId'>;
+/** Escolha entre as opções do orçamento, igual para o cliente e para a equipe. */
+export function ChooseItems<T extends Choosable>({ items, onPick }: { items: T[]; onPick: (id: number) => void }) {
+  const groups = [...new Set(items.map((i) => i.choice).filter(Boolean))];
+  const Price = ({ i }: { i: T }) => <span className="num">{money(i.quantity * i.unitCents)}</span>;
+  const Name = ({ i }: { i: T }) => <span>{i.description}{i.quantity > 1 && <small>{i.quantity} × {money(i.unitCents)}</small>}</span>;
+  const optional = items.filter((i) => i.optional);
+  const fixed = items.filter((i) => !i.choice && !i.optional);
+  return (
+    <div className="stack">
+      {groups.map((group) => <fieldset key={group} className="options"><legend>Escolha uma opção: {group}</legend>{items.filter((i) => i.choice === group).map((i) => (
+        <label key={i.id}><input type="radio" name={`choice-${group}`} checked={i.chosen} onChange={() => onPick(i.id)} /><Name i={i} /><Price i={i} /></label>))}</fieldset>)}
+      {fixed.length > 0 && <table className="lines"><tbody>{fixed.map((i) => <tr key={i.id}><td><Name i={i} /></td><td className="num"><Price i={i} /></td></tr>)}</tbody></table>}
+      {optional.length > 0 && <fieldset className="options"><legend>Opcionais: desmarque o que não quiser</legend>{optional.map((i) => (
+        <label key={i.id}><input type="checkbox" checked={i.chosen} onChange={() => onPick(i.id)} /><Name i={i} /><Price i={i} /></label>))}</fieldset>}
+      <div className="split" role="status"><h3>Total</h3><strong className="total">{money(totalCents(items))}</strong></div>
+    </div>
+  );
+}
+
+export function ItemList({ order, chosenOnly }: { order: { items: Choosable[] }; chosenOnly?: boolean }) {
   if (!order.items.length) return <p className="muted">Sem itens.</p>;
   return (
     <table className="lines"><tbody>
-      {order.items.map((i, n) => <tr key={n}><td>{i.description}<small>{i.kind === 'part' ? 'Peça' : 'Serviço'}{i.quantity > 1 && `, ${i.quantity} × ${money(i.unitCents)}`}</small></td><td className="num">{money(i.quantity * i.unitCents)}</td></tr>)}
+      {order.items.filter((i) => i.chosen || !chosenOnly).map((i, n) => <tr key={n} className={i.chosen ? undefined : 'voided'}><td>{i.description}<small>{i.kind === 'part' ? 'Peça' : 'Serviço'}{!i.chosen && ', não escolhido'}{i.quantity > 1 && `, ${i.quantity} × ${money(i.unitCents)}`}</small></td><td className="num">{money(i.quantity * i.unitCents)}</td></tr>)}
     </tbody><tfoot><tr><th scope="row">Total</th><td className="num">{money(totalCents(order.items))}</td></tr></tfoot></table>
   );
 }

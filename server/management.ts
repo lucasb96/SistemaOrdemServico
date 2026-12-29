@@ -3,18 +3,21 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { Hono } from 'hono';
 import { z } from 'zod';
 import {
-  BILL_WARNING_DAYS, can, cardFee, type CashDay, cashTotals, type Dashboard, type DashboardOrder, type DashboardPart, type OpenBalance, dueCents, type Item, METHOD_LABEL, METHODS, money, type OrderDetail, type Part, type Payment, QUOTE_WAIT_DAYS, type QuoteStatus,
+  BILL_WARNING_DAYS, can, cardFee, type CashDay, cashTotals, type Dashboard, type DashboardOrder, type DashboardPart, type OpenBalance, dueCents, type Item, methodText, METHODS, money, type OrderDetail, type Part, type Payment, QUOTE_WAIT_DAYS, type QuoteStatus,
   type Report, type Shop, signedCents, type Status, type StockMovement, totalCents, type User,
 } from '../shared/domain.ts';
 import { requires } from './access.ts';
 import { type Audit, describeChanges } from './audit.ts';
 import { openBills } from './bills.ts';
+import { cardInstallments, openInstallments, receiptsOf } from './credit.ts';
 import type { Customers } from './customers.ts';
 import { transaction } from './db.ts';
 import { forgottenOrders } from './followup.ts';
 import { checkCode } from './inventory.ts';
 import { expensesOf, isDayClosed, readReturns, registerExpenseRoutes, registerSalesRoutes, salesOf, yesNo } from './sales.ts';
 import { profitReport } from './profit.ts';
+import { messageQueue } from './queue.ts';
+import { reservations } from './shopping.ts';
 import { moveStock, receiveStock } from './stock.ts';
 import { addDays, body, cents, dayStart, fail, idParam, localDay, now, queries, required, text } from './http.ts';
 
@@ -31,7 +34,7 @@ interface Deps {
   addEvent: (orderId: number, userId: number | null, message: string, isPublic: boolean) => void;
 }
 
-const PAYMENT = `SELECT p.id, p.order_id orderId, p.kind, p.method, p.amount_cents amountCents, p.day, p.created_at createdAt,
+const PAYMENT = `SELECT p.id, p.order_id orderId, p.kind, p.method, p.installments, p.amount_cents amountCents, p.day, p.created_at createdAt,
   p.voided_at IS NOT NULL voided, u.name author FROM payments p JOIN users u ON u.id = p.user_id`;
 const PART = `SELECT id, name, sku, quantity, min_quantity minQuantity, cost_cents costCents, price_cents priceCents, active, supplier FROM parts`;
 const br = (d: string) => d.split('-').reverse().join('/');
@@ -53,7 +56,7 @@ export function syncStock(db: DatabaseSync, order: OrderState, items: Item[], us
   if (order.status === 'waiting_part') return;
   const wanted = new Map<number, number>();
   if (['repairing', 'ready', 'delivered'].includes(order.status) && order.quoteStatus !== 'rejected')
-    for (const i of items) if (i.partId) wanted.set(i.partId, (wanted.get(i.partId) ?? 0) + i.quantity);
+    for (const i of items) if (i.partId && i.chosen) wanted.set(i.partId, (wanted.get(i.partId) ?? 0) + i.quantity);
   const taken = new Map(all<{ partId: number; n: number }>(
     'SELECT part_id partId, -SUM(delta) n FROM stock_movements WHERE order_id = ? GROUP BY part_id', order.id).map((r) => [r.partId, r.n]));
   for (const partId of new Set([...wanted.keys(), ...taken.keys()])) {
@@ -74,7 +77,7 @@ export function openBalances(db: DatabaseSync): OpenBalance[] {
     `SELECT o.id, o.token, o.status, o.quote_status quoteStatus, o.diagnostic_fee_cents diagnosticFeeCents, o.device_type deviceType, o.brand, o.model,
       c.id customerId, c.name customerName, c.phone customerPhone,
       COALESCE(o.delivered_at, (SELECT MAX(created_at) FROM order_events WHERE order_id = o.id AND message = 'Cancelado'), o.created_at) closedAt,
-      (SELECT COALESCE(SUM(quantity * unit_cents), 0) FROM order_items WHERE order_id = o.id) total,
+      (SELECT COALESCE(SUM(quantity * unit_cents), 0) FROM order_lines WHERE order_id = o.id) total,
       (SELECT COALESCE(SUM(CASE kind WHEN 'refund' THEN -amount_cents ELSE amount_cents END), 0) FROM payments WHERE order_id = o.id AND voided_at IS NULL) paid
      FROM orders o JOIN customers c ON c.id = o.customer_id WHERE o.status IN ('delivered', 'canceled') ORDER BY closedAt, o.id`)
     .map(({ total, paid, quoteStatus, diagnosticFeeCents, ...o }) => ({ ...o, balanceCents: dueCents({ status: o.status, quoteStatus, diagnosticFeeCents }, total) - paid }))
@@ -92,13 +95,15 @@ export function registerStaffRoutes(api: Hono<Env>, db: DatabaseSync, { orderRow
     const orders = <T = DashboardOrder>(since: string, where: string, ...args: string[]) =>
       all<T>(`${summary.replace('SELECT ', `SELECT o.token, ${since} since, `)} WHERE ${where} ORDER BY since, o.id LIMIT 50`, ...args);
     const debts = openBalances(db).filter((o) => o.balanceCents > 0);
+    const installments = openInstallments(db);
     // Quem espera peça tem um grupo próprio, que mostra o motivo da espera.
     const working = "o.status NOT IN ('waiting_part', 'ready', 'delivered', 'canceled')";
     const soon = c.var.user.role === 'admin' ? openBills(db).filter((b) => b.due <= addDays(today, BILL_WARNING_DAYS)) : null;
     const result: Dashboard = {
+      queue: messageQueue(db, summary).length,
       forgotten: forgottenOrders(db, summary).length,
       bills: soon && { count: soon.length, cents: soon.reduce((n, b) => n + b.amountCents, 0), late: soon.filter((b) => b.due < today).length },
-      debts: { count: debts.length, cents: debts.reduce((n, o) => n + o.balanceCents, 0) },
+      debts: { count: debts.length + installments.length, cents: debts.reduce((n, o) => n + o.balanceCents, 0) + installments.reduce((n, i) => n + i.openCents, 0) },
       parts: orders<DashboardPart>('o.part_description partDescription, o.part_supplier partSupplier, o.part_eta', "o.status = 'waiting_part'"),
       late: orders('o.due_date', `${working} AND o.due_date < ?`, today),
       today: orders('o.due_date', `${working} AND o.due_date = ?`, today),
@@ -113,7 +118,7 @@ export function registerStaffRoutes(api: Hono<Env>, db: DatabaseSync, { orderRow
   // ---------- Pagamentos ----------
   api.post('/orders/:id/payments', async (c) => {
     const v = await body(c, z.object({
-      kind: z.enum(['payment', 'refund']), method: z.enum(METHODS), amountCents: cents.min(1, 'Informe um valor maior que zero.'),
+      kind: z.enum(['payment', 'refund']), method: z.enum(METHODS), installments: cardInstallments, amountCents: cents.min(1, 'Informe um valor maior que zero.'),
     }));
     if (v.kind === 'refund') requires(c, 'refund');
     const id = idParam(c);
@@ -126,10 +131,11 @@ export function registerStaffRoutes(api: Hono<Env>, db: DatabaseSync, { orderRow
       if (v.kind === 'payment' && v.amountCents > balance)
         fail(409, balance > 0 ? `O valor passa do saldo em aberto, que é ${money(balance)}.` : 'Esta ordem não tem saldo em aberto. Monte o orçamento antes de receber.');
       if (v.kind === 'refund' && v.amountCents > paid) fail(409, `Só é possível devolver o que foi pago: ${money(paid)}.`);
-      run('INSERT INTO payments (order_id, user_id, kind, method, amount_cents, fee_cents, day, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      const installments = v.method === 'credit' ? v.installments : 1;
+      run('INSERT INTO payments (order_id, user_id, kind, method, installments, amount_cents, fee_cents, day, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
         // Na devolução a operadora também desfaz a taxa.
-        id, c.var.user.id, v.kind, v.method, v.amountCents, cardFee(shop(), v.method, v.amountCents) * (v.kind === 'refund' ? -1 : 1), today, now());
-      addEvent(id, c.var.user.id, `${v.kind === 'payment' ? 'Pagamento' : 'Devolução'} de ${money(v.amountCents)}, ${METHOD_LABEL[v.method]}`, false);
+        id, c.var.user.id, v.kind, v.method, installments, v.amountCents, cardFee(shop(), v.method, v.amountCents, installments) * (v.kind === 'refund' ? -1 : 1), today, now());
+      addEvent(id, c.var.user.id, `${v.kind === 'payment' ? 'Pagamento' : 'Devolução'} de ${money(v.amountCents)}, ${methodText({ method: v.method, installments })}`, false);
     });
     return c.json(orderDetail(id), 201);
   });
@@ -155,7 +161,11 @@ export function registerStaffRoutes(api: Hono<Env>, db: DatabaseSync, { orderRow
   });
   const quantity = z.int().min(-99999).max(99999);
 
-  api.get('/parts', (c) => c.json(all<Part>(`${PART} ORDER BY active DESC, name COLLATE NOCASE`).map((p) => ({ ...p, active: Boolean(p.active) }))));
+  api.get('/parts', (c) => {
+    const held = new Map<number, number>();
+    for (const r of reservations(db)) held.set(r.partId, (held.get(r.partId) ?? 0) + r.covered);
+    return c.json(all<Part>(`${PART} ORDER BY active DESC, name COLLATE NOCASE`).map((p) => ({ ...p, active: Boolean(p.active), reserved: held.get(p.id) ?? 0 })));
+  });
   api.post('/parts', async (c) => {
     requires(c, 'stock');
     const v = await body(c, partSchema.extend({ quantity: quantity.min(0) }));
@@ -172,7 +182,7 @@ export function registerStaffRoutes(api: Hono<Env>, db: DatabaseSync, { orderRow
   api.put('/parts/:id', async (c) => {
     const v = await body(c, partSchema);
     if (!can(c.var.user, 'stock')) requires(c, 'prices');
-    const row = get<Omit<Part, 'id' | 'quantity'>>('SELECT name, sku, min_quantity minQuantity, cost_cents costCents, price_cents priceCents, active, supplier FROM parts WHERE id = ?', idParam(c)) ?? fail(404, 'Peça não encontrada.');
+    const row = get<Omit<Part, 'id' | 'quantity' | 'reserved'>>('SELECT name, sku, min_quantity minQuantity, cost_cents costCents, price_cents priceCents, active, supplier FROM parts WHERE id = ?', idParam(c)) ?? fail(404, 'Peça não encontrada.');
     const before = { ...row, active: Boolean(row.active) };
     if (before.costCents !== v.costCents || before.priceCents !== v.priceCents) requires(c, 'prices');
     // Repetições antigas não impedem de mudar o preço ou o nome.
@@ -218,6 +228,7 @@ export function registerAdminRoutes(api: Hono<Env>, db: DatabaseSync, audit: Aud
     sales: salesOf(db, d),
     returns: readReturns(db, 'r.day = ?', d),
     expenses: expensesOf(db, d),
+    receipts: receiptsOf(db, 'p.day = ?', d),
     closing: get<NonNullable<CashDay['closing']>>(
       `SELECT k.opening_cents openingCents, k.expected_cents expectedCents, k.counted_cents countedCents, k.note, k.created_at createdAt, u.name author
        FROM cash_closings k JOIN users u ON u.id = k.user_id WHERE k.day = ?`, d) ?? null,
@@ -262,7 +273,7 @@ export function registerAdminRoutes(api: Hono<Env>, db: DatabaseSync, audit: Aud
       COALESCE(SUM(i.quantity * i.cost_cents), 0) salesCostCents FROM sales s JOIN sale_items i ON i.sale_id = s.id WHERE s.voided_at IS NULL AND s.day BETWEEN ? AND ?`, from, to)!;
     const range = [dayStart(from), dayStart(addDays(to, 1))] as const;
     const delivered = "o.status = 'delivered' AND o.delivered_at >= ? AND o.delivered_at < ?";
-    const itemSum = (column: string) => `COALESCE(SUM((SELECT SUM(quantity * ${column}) FROM order_items WHERE order_id = o.id)), 0)`;
+    const itemSum = (column: string) => `COALESCE(SUM((SELECT SUM(quantity * ${column}) FROM order_lines WHERE order_id = o.id)), 0)`;
     const count = (where: string) => get<{ n: number }>(`SELECT COUNT(*) n FROM orders o WHERE ${where}`, ...range)!.n;
     const totals = get<Pick<Report, 'delivered' | 'billedCents' | 'partsCostCents' | 'averageDays'>>(
       `SELECT COUNT(*) delivered, ${itemSum('unit_cents')} billedCents, ${itemSum('cost_cents')} partsCostCents,
@@ -276,10 +287,12 @@ export function registerAdminRoutes(api: Hono<Env>, db: DatabaseSync, audit: Aud
           SELECT method, CASE kind WHEN 'refund' THEN -amount_cents ELSE amount_cents END cents FROM payments WHERE voided_at IS NULL AND day BETWEEN ? AND ?
           UNION ALL SELECT p.method, p.amount_cents FROM sales s JOIN sale_payments p ON p.sale_id = s.id WHERE s.voided_at IS NULL AND s.day BETWEEN ? AND ?
           UNION ALL SELECT method, -amount_cents FROM sale_returns WHERE voided_at IS NULL AND method IS NOT NULL AND day BETWEEN ? AND ?
-        ) GROUP BY method`, from, to, from, to, from, to),
+          UNION ALL SELECT method, amount_cents FROM installment_payments WHERE voided_at IS NULL AND return_id IS NULL AND day BETWEEN ? AND ?
+        ) GROUP BY method`, from, to, from, to, from, to, from, to),
       cardFeesCents: get<{ n: number }>(`SELECT COALESCE((SELECT SUM(fee_cents) FROM payments WHERE voided_at IS NULL AND day BETWEEN ? AND ?), 0)
         + COALESCE((SELECT SUM(p.fee_cents) FROM sales s JOIN sale_payments p ON p.sale_id = s.id WHERE s.voided_at IS NULL AND s.day BETWEEN ? AND ?), 0)
-        + COALESCE((SELECT SUM(fee_cents) FROM sale_returns WHERE voided_at IS NULL AND day BETWEEN ? AND ?), 0) n`, from, to, from, to, from, to)!.n,
+        + COALESCE((SELECT SUM(fee_cents) FROM sale_returns WHERE voided_at IS NULL AND day BETWEEN ? AND ?), 0)
+        + COALESCE((SELECT SUM(fee_cents) FROM installment_payments WHERE voided_at IS NULL AND day BETWEEN ? AND ?), 0) n`, from, to, from, to, from, to, from, to)!.n,
       sales: sold.sales, salesCents: sold.salesCents - back.value, salesCostCents: sold.salesCostCents - back.cost,
       expenses: all('SELECT kind, SUM(amount_cents) cents FROM expenses WHERE voided_at IS NULL AND day BETWEEN ? AND ? GROUP BY kind', from, to),
       opened: count('o.created_at >= ? AND o.created_at < ?'),

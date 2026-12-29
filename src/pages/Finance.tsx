@@ -2,10 +2,11 @@ import { Download } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useState } from 'react';
 import { Link } from 'react-router';
-import { type CashDay, cashTotals, countsAsCost, EXPENSE_KINDS, EXPENSE_LABEL, MANUAL_EXPENSE_KINDS, type Method, METHOD_LABEL, METHODS, money, type Report, reportTotals } from '../../shared/domain.ts';
+import { type CashDay, cashTotals, countsAsCost, EXPENSE_KINDS, EXPENSE_LABEL, MANUAL_EXPENSE_KINDS, type Method, METHOD_LABEL, METHODS, methodText, money, type Report, reportTotals } from '../../shared/domain.ts';
 import { useSession } from '../App.tsx';
 import { api, downloadSheet, formatDate, formatDateTime, formValues, osNumber, readMoney, today, useAction, useGet } from '../lib.ts';
 import { Alert, Field, Loading, PageHead } from '../ui.tsx';
+import { GoalCard } from './Goals.tsx';
 import { saleMethods } from './Sale.tsx';
 
 export function AdminOnly({ children }: { children: ReactNode }) {
@@ -30,11 +31,13 @@ function CashPage() {
       <PageHead title="Caixa" subtitle="O que entrou e saiu no dia, e o fechamento da gaveta."><div className="field"><label htmlFor="day">Dia</label><input id="day" type="date" max={today()} value={day} onChange={(e) => e.target.value && setDay(e.target.value)} /></div>{admin && <Export from={day} to={day} />}</PageHead>
       {!data || data.day !== day ? <Loading error={error} retry={reload} /> : <div className="columns">
         <div className="stack"><section className="card stack"><h2>Recebido em {formatDate(day)}</h2>
-          {data.payments.length + data.sales.length + data.returns.length ? <table className="lines"><tbody>{data.payments.map((p) => (
-            <tr key={p.id} className={p.voided ? 'voided' : undefined}><td><Link to={`/ordens/${p.orderId}`}>Ordem {osNumber(p.orderId)}</Link><small>{p.kind === 'refund' && 'Devolução, '}{METHOD_LABEL[p.method]}, {formatDateTime(p.createdAt)}, {p.author}{p.voided && ', estornado'}</small></td>
+          {data.payments.length + data.sales.length + data.returns.length + data.receipts.length ? <table className="lines"><tbody>{data.payments.map((p) => (
+            <tr key={p.id} className={p.voided ? 'voided' : undefined}><td><Link to={`/ordens/${p.orderId}`}>Ordem {osNumber(p.orderId)}</Link><small>{p.kind === 'refund' && 'Devolução, '}{methodText(p)}, {formatDateTime(p.createdAt)}, {p.author}{p.voided && ', estornado'}</small></td>
               <td className="num">{money(p.kind === 'refund' ? -p.amountCents : p.amountCents)}</td></tr>
           ))}{data.sales.map((s) => (
-            <tr key={`v${s.id}`} className={s.voided ? 'voided' : undefined}><td><Link to={`/vendas/${s.id}`}>Venda {osNumber(s.id)}</Link><small>{s.items.map((i) => i.description).join(', ')}</small><small>{saleMethods(s)}, {formatDateTime(s.createdAt)}, {s.author}{s.voided && ', cancelada'}</small></td><td className="num">{money(s.totalCents - s.creditCents)}</td></tr>
+            <tr key={`v${s.id}`} className={s.voided ? 'voided' : undefined}><td><Link to={`/vendas/${s.id}`}>Venda {osNumber(s.id)}</Link><small>{s.items.map((i) => i.description).join(', ')}</small><small>{saleMethods(s)}, {formatDateTime(s.createdAt)}, {s.author}{s.voided && ', cancelada'}</small></td><td className="num">{money(s.payments.reduce((n, p) => n + p.amountCents, 0))}</td></tr>
+          ))}{data.receipts.map((r) => (
+            <tr key={`p${r.id}`} className={r.voided ? 'voided' : undefined}><td><Link to={`/vendas/${r.saleId}`}>Parcela {r.number} da venda {osNumber(r.saleId)}</Link><small>{r.customerName}</small><small>{methodText(r)}, {formatDateTime(r.createdAt)}, {r.author}{r.voided && ', estornada'}</small></td><td className="num">{money(r.amountCents)}</td></tr>
           ))}{data.returns.filter((x) => x.amountCents > 0).map((x) => (
             <tr key={`d${x.id}`} className={x.voided ? 'voided' : undefined}><td><Link to={`/vendas/${x.saleId}`}>Devolução da venda {osNumber(x.saleId)}</Link><small>{METHOD_LABEL[x.method!]}, {formatDateTime(x.createdAt)}, {x.author}{x.voided && ', cancelada'}</small></td><td className="num">{money(-x.amountCents)}</td></tr>
           ))}</tbody></table> : <p className="muted">Nada recebido neste dia.</p>}
@@ -132,6 +135,7 @@ function ReportsPage() {
       <PageHead title="Relatórios" subtitle="Resultado do período escolhido.">{(['from', 'to'] as const).map((k) => (
         <div className="field" key={k}><label htmlFor={k}>{k === 'from' ? 'De' : 'Até'}</label><input id={k} type="date" value={range[k]} onChange={(e) => e.target.value && setRange({ ...range, [k]: e.target.value })} /></div>
       ))}<Export {...range} /><Link className="btn end" to={`/relatorios/lucro?de=${range.from}&ate=${range.to}`}>O que dá mais lucro</Link></PageHead>
+      <GoalCard />
       {!r || !totals ? <Loading error={error} retry={reload} /> : <div className="reports" aria-busy={loading}>
         <section className="card stack"><h2>Lucro do período</h2>
           <table className="lines"><tbody><Row label="Ordens entregues e taxas de diagnóstico">{money(r.billedCents + r.feesCents)}</Row><Row label="Vendas de balcão, menos devoluções">{money(r.salesCents)}</Row>
@@ -148,11 +152,11 @@ function ReportsPage() {
           <table className="lines"><tbody><Row label="Quantidade">{r.delivered}</Row><Row label="Valor dos serviços e peças">{money(r.billedCents)}</Row><Row label="Taxas de diagnóstico de recusados">{money(r.feesCents)}</Row><Row label="Custo das peças do estoque">{money(r.partsCostCents)}</Row></tbody>
             <tfoot><Row label="Sobra antes de outras despesas">{money(r.billedCents + r.feesCents - r.partsCostCents)}</Row></tfoot></table></section>
         <section className="card stack"><h2>Atendimento</h2>
-          <table className="lines"><tbody><Row label="Vendas de balcão">{r.sales}</Row><Row label="Ordens abertas">{r.opened}</Row><Row label="Tempo médio até a entrega">{r.averageDays === null ? 'Sem entregas' : `${r.averageDays.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} dias`}</Row>
+          <table className="lines"><tbody><Row label="Vendas de balcão">{r.sales}</Row><Row label="Ordens abertas">{r.opened}</Row><Row label="Tempo médio até a entrega">{r.averageDays === null ? 'Sem entregas' : `${r.averageDays.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} ${Math.abs(r.averageDays) === 1 ? 'dia' : 'dias'}`}</Row>
             <Row label="Orçamentos aprovados">{r.approved}</Row><Row label="Orçamentos recusados">{r.rejected}{decided > 0 && ` (${Math.round((r.rejected / decided) * 100)}%)`}</Row><Row label="Garantias acionadas">{r.warranties}</Row></tbody></table></section>
         <section className="card stack"><h2>Entregas por técnico</h2>
           {r.technicians.length ? <table className="lines"><tbody>{r.technicians.map((t, i) => <tr key={i}><td>{t.name}<small>{t.delivered} {t.delivered === 1 ? 'ordem' : 'ordens'}{t.commissionCents > 0 && `, comissão de ${money(t.commissionCents)}`}</small></td><td className="num">{money(t.billedCents)}</td></tr>)}</tbody></table> : <p className="muted">Nenhuma entrega no período.</p>}
-          {r.technicians.some((t) => t.commissionCents > 0) && <p className="muted">A comissão só sai do lucro quando você a paga: registre no Caixa como {EXPENSE_LABEL.salaries}.</p>}</section>
+          {r.technicians.some((t) => t.commissionCents > 0) && <p className="muted">A comissão sai do lucro no dia em que é paga. <Link to="/comissoes">Pagar comissões</Link></p>}</section>
       </div>}
     </>
   );

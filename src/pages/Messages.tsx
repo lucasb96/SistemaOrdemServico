@@ -8,6 +8,7 @@ const HINT: Partial<Record<MessageKind, string>> = {
   expired: 'Usado quando o orçamento passa da validade. Aqui também vale {validade}.',
   forgotten: 'Usado em Aparelhos esquecidos. Aqui também vale {dias}.',
   debt: 'Usado em A receber. Aqui também vale {valor}.',
+  installment: `Usado em A receber, para vendas a prazo. Aqui valem ${variablesOf('installment').map((v) => `{${v}}`).join(', ')}. Com chave Pix cadastrada, o código para pagar vai no fim.`,
   review: 'Usado nas ordens entregues. O link de avaliação vai no fim.',
 };
 

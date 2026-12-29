@@ -3,7 +3,7 @@ import { type OrderDetail, STATUS_LABEL } from '../../shared/domain.ts';
 import { useSession } from '../App.tsx';
 import { deviceName, feeText, formatDate, money, osNumber, useGet } from '../lib.ts';
 import { Loading } from '../ui.tsx';
-import { ChecklistView } from './Checklist.tsx';
+import { checklistTitle, ChecklistView } from './Checklist.tsx';
 import { ItemList } from './Order.tsx';
 import { balanceOf, paidOf } from './Payments.tsx';
 import { SignatureLines } from './Sign.tsx';
@@ -22,8 +22,8 @@ export function Print() {
       <header className="split"><div><h1>{shop.name}</h1><p>{[shop.address, shop.phone].filter(Boolean).join(', ')}</p></div>
         <div className="num"><h1>OS {osNumber(o.id)}</h1><p>{formatDate(o.createdAt)}</p></div></header>
       <dl>{rows.filter(([, v]) => v).map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
-      {o.checklist && <section className="stack"><h2>Verificação na entrada</h2><ChecklistView value={o.checklist} /></section>}
-      {o.items.length > 0 && <ItemList order={o} />}
+      {(o.checklist || o.checklistOut) && <section className="stack"><h2>{checklistTitle(o)}</h2><ChecklistView value={o.checklist} out={o.checklistOut} /></section>}
+      {o.items.length > 0 && <ItemList order={o} chosenOnly={o.quoteStatus === 'approved' || o.status === 'delivered'} />}
       {o.status !== 'canceled' && feeText(o) && <p>{feeText(o)}</p>}
       {paidOf(o) > 0 && <p>Pago: {money(paidOf(o))}. {balanceOf(o) < 0 ? 'A devolver' : 'Falta'}: {money(Math.abs(balanceOf(o)))}.</p>}
       {o.warrantyUntil ? <p>Garantia do serviço até {formatDate(o.warrantyUntil)}.</p>

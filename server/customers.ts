@@ -34,7 +34,7 @@ export function createCustomers(db: DatabaseSync) {
         return insert(v.customer);
       }
       if (v.customerId === undefined) return null;
-      if (!get('SELECT 1 FROM customers WHERE id = ?', v.customerId)) fail(400, 'Cliente não encontrado.');
+      if (!get('SELECT 1 FROM customers WHERE id = ? AND erased_at IS NULL', v.customerId)) fail(400, 'Cliente não encontrado.');
       return v.customerId;
     },
   };

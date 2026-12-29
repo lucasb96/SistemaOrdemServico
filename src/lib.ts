@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { fillMessage, type MessageKind } from '../shared/messages.ts';
-import { dueCents, METHOD_LABEL, money, type OrderDetail, type Payment, type PhotoStage, type QuoteStatus, type Sale, type Shop, signedCents, type Status, totalCents } from '../shared/domain.ts';
+import { dueCents, methodText, money, type OpenInstallment, parseMoney, type OrderDetail, type Payment, type PhotoStage, type QuoteStatus, type Sale, type Shop, shopPix, signedCents, type Status, totalCents } from '../shared/domain.ts';
 
 export class ApiError extends Error {
   status: number;
@@ -105,14 +105,7 @@ export async function uploadPhotos(orderId: number, stage: PhotoStage, files: Bl
 export { money };
 export const centsToInput = (cents: number) => (cents / 100).toFixed(2).replace('.', ',');
 
-/** Lê "1.234,56", "1234.56" ou "R$ 80" em centavos. Devolve null se não for um valor. */
-export function parseMoney(input: string): number | null {
-  let v = input.replace(/R\$|\s/g, '');
-  if (v.includes(',')) v = v.replace(/\./g, '').replace(',', '.');
-  else if (/^\d{1,3}(\.\d{3})+$/.test(v)) v = v.replace(/\./g, '');
-  return /^\d+(\.\d{1,2})?$/.test(v) ? Math.round(Number(v) * 100) : null;
-}
-
+export { parseMoney };
 /** Lê um campo de valor do formulário ou mostra o erro nele. */
 export function readMoney(values: Record<string, string>, name: string): number {
   const cents = parseMoney(values[name] ?? '');
@@ -128,16 +121,18 @@ export function readPercent(values: Record<string, string>, name: string): numbe
 }
 export const percentToInput = (bps: number) => (bps / 100).toLocaleString('pt-BR', { maximumFractionDigits: 2 });
 
-/** Baixa a planilha do período. Passa pelo fetch para mostrar o erro na tela, em vez de abrir uma página em branco. */
-export async function downloadSheet(from: string, to: string) {
-  const res = await fetch(`/api/admin/export?from=${from}&to=${to}`).catch(() => { throw new ApiError(0, 'Sem conexão com o servidor. Verifique a rede e tente de novo.'); });
-  if (!res.ok) throw new ApiError(res.status, (await res.json().catch(() => ({}))).error ?? 'Não foi possível gerar a planilha.');
+/** Baixa um arquivo gerado na hora. Passa pelo fetch para mostrar o erro na tela, em vez de abrir uma página em branco. */
+export async function downloadFile(path: string, fallback: string) {
+  const res = await fetch(`/api${path}`).catch(() => { throw new ApiError(0, 'Sem conexão com o servidor. Verifique a rede e tente de novo.'); });
+  if (!res.ok) throw new ApiError(res.status, (await res.json().catch(() => ({}))).error ?? 'Não foi possível gerar o arquivo.');
   const link = document.createElement('a');
   link.href = URL.createObjectURL(await res.blob());
-  link.download = /filename="([^"]+)"/.exec(res.headers.get('content-disposition') ?? '')?.[1] ?? 'bancada.xlsx';
+  link.download = /filename="([^"]+)"/.exec(res.headers.get('content-disposition') ?? '')?.[1] ?? fallback;
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
 }
+
+export const downloadSheet = (from: string, to: string) => downloadFile(`/admin/export?from=${from}&to=${to}`, 'bancada.xlsx');
 
 export const osNumber = (id: number) => String(id).padStart(4, '0');
 export const deviceName = (o: { deviceType: string; brand: string; model: string }) => [o.brand, o.model].filter(Boolean).join(' ') || o.deviceType;
@@ -185,12 +180,18 @@ export function orderMessage(shop: Shop, o: { id: number; token: string; status:
   const label = kind === 'quote' ? 'Veja e responda aqui' : kind === 'ready' || kind === 'forgotten' ? 'Detalhes' : kind === 'debt' ? (shop.pixKey ? 'Detalhes e Pix' : 'Detalhes') : 'Acompanhe por aqui';
   return `${text} ${label}: ${url}`;
 }
+/** Cobrança de uma parcela. Com chave Pix cadastrada, o código para pagar vai junto. */
+export function installmentMessage(shop: Shop, i: OpenInstallment) {
+  const text = fillMessage(shop.messages.installment, { cliente: i.customerName.split(/\s+/)[0]!, loja: shop.name, venda: osNumber(i.saleId), parcela: `${i.number} de ${i.count}`, valor: money(i.openCents), vencimento: formatDate(i.due) });
+  const pix = shopPix(shop, `V${i.saleId}P${i.number}`, i.openCents);
+  return pix ? `${text}\n\nPix copia e cola:\n${pix}` : text;
+}
 /** Recibos em texto, para o WhatsApp. */
 export const saleText = (shop: Shop, s: Sale) => [`*${shop.name}*`, `Venda ${osNumber(s.id)}, ${formatDate(s.day)}`, '', ...s.items.map((i) => `${i.quantity} × ${i.description}: ${money(i.quantity * i.unitCents)}`), `*Total: ${money(s.totalCents)}*`,
-  ...(s.creditCents ? [`Crédito da troca: ${money(s.creditCents)}`] : []), ...s.payments.map((p) => `${METHOD_LABEL[p.method]}: ${money(p.amountCents)}`), ...(s.warrantyUntil ? ['', `Garantia até ${formatDate(s.warrantyUntil)}.`] : []), '', 'Este recibo não é documento fiscal.'].join('\n');
+  ...(s.creditCents ? [`Crédito da troca: ${money(s.creditCents)}`] : []), ...s.payments.map((p) => `${methodText(p)}: ${money(p.amountCents)}`), ...s.installments.map((i) => `Parcela ${i.number}, ${formatDate(i.due)}: ${money(i.amountCents)}${i.paidCents >= i.amountCents ? ' (paga)' : ''}`), ...(s.warrantyUntil ? ['', `Garantia até ${formatDate(s.warrantyUntil)}.`] : []), '', 'Este recibo não é documento fiscal.'].join('\n');
 export function paymentText(shop: Shop, o: OrderDetail, p: Payment) {
   const missing = dueCents(o, totalCents(o.items)) - o.payments.reduce((n, x) => n + signedCents(x), 0);
-  return [`*${shop.name}*`, `${p.kind === 'refund' ? 'Devolução' : 'Pagamento'} da ordem ${osNumber(o.id)}, ${formatDate(p.day)}`, deviceName(o), '', `*${money(p.amountCents)}* em ${METHOD_LABEL[p.method]}`,
+  return [`*${shop.name}*`, `${p.kind === 'refund' ? 'Devolução' : 'Pagamento'} da ordem ${osNumber(o.id)}, ${formatDate(p.day)}`, deviceName(o), '', `*${money(p.amountCents)}* em ${methodText(p)}`,
     ...(missing > 0 ? [`Falta: ${money(missing)}`] : []), '', 'Este recibo não é documento fiscal.'].join('\n');
 }
 export const formValues = (form: HTMLFormElement) => Object.fromEntries(new FormData(form)) as Record<string, string>;

@@ -37,24 +37,25 @@ export function workbook(sheets: Sheet[]): Uint8Array<ArrayBuffer> {
   const type = 'application/vnd.openxmlformats-officedocument.spreadsheetml';
   const relations = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
   const packageRelations = 'http://schemas.openxmlformats.org/package/2006/relationships';
-  return zip([
+  const xml: [string, string][] = [
     ['[Content_Types].xml', `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="${type}.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="${type}.styles+xml"/>${each((n) => `<Override PartName="/xl/worksheets/sheet${n}.xml" ContentType="${type}.worksheet+xml"/>`)}</Types>`],
     ['_rels/.rels', `<Relationships xmlns="${packageRelations}"><Relationship Id="rId1" Type="${relations}/officeDocument" Target="xl/workbook.xml"/></Relationships>`],
     ['xl/workbook.xml', `<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="${relations}"><sheets>${each((n, s) => `<sheet name="${escape(s.name)}" sheetId="${n}" r:id="rId${n}"/>`)}</sheets></workbook>`],
     ['xl/_rels/workbook.xml.rels', `<Relationships xmlns="${packageRelations}">${each((n) => `<Relationship Id="rId${n}" Type="${relations}/worksheet" Target="worksheets/sheet${n}.xml"/>`)}<Relationship Id="rId${sheets.length + 1}" Type="${relations}/styles" Target="styles.xml"/></Relationships>`],
     ['xl/styles.xml', STYLES],
     ...sheets.map((s, i): [string, string] => [`xl/worksheets/sheet${i + 1}.xml`, sheetXml(s)]),
-  ]);
+  ];
+  return zip(xml.map(([path, content]) => [path, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n${content}`]));
 }
 
-/** Um .xlsx é um zip de arquivos XML. */
-function zip(files: [string, string][]): Uint8Array<ArrayBuffer> {
+/** Um .xlsx é um zip de arquivos XML. Também serve para juntar outros arquivos. */
+export function zip(files: [string, string | Uint8Array][]): Uint8Array<ArrayBuffer> {
   const parts: Buffer[] = [];
   const index: Buffer[] = [];
   let offset = 0;
-  for (const [path, xml] of files) {
+  for (const [path, data] of files) {
     const name = Buffer.from(path);
-    const content = Buffer.from(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n${xml}`);
+    const content = typeof data === 'string' ? Buffer.from(data) : Buffer.from(data.buffer, data.byteOffset, data.byteLength);
     const packed = deflateRawSync(content);
     // Versão 2.0, nomes em UTF-8, compressão deflate, 01/01/1980.
     const info = Buffer.alloc(26);

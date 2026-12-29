@@ -19,7 +19,7 @@ const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISO
 await call('POST', '/setup', { shopName: 'Oficina do Celular', name: 'Marina Prado', email: 'demo@bancada.app', password: 'demo1234' });
 await call('PUT', '/admin/shop', {
   name: 'Oficina do Celular', phone: '(11) 5555-0100', address: 'Rua das Oficinas, 120', warrantyDays: 90, publicUrl: '',
-  diagnosticFeeCents: 5000, debitFeeBps: 160, creditFeeBps: 390, pixKeyType: 'random', pixKey: '123e4567-e12b-12d1-a456-426655440000', pixCity: 'São Paulo',
+  diagnosticFeeCents: 5000, debitFeeBps: 160, creditFeeBps: 390, installmentFees: [540, 620, 700, 780, 860, 940, 1020, 1100, 1180, 1260, 1340], pixKeyType: 'random', pixKey: '123e4567-e12b-12d1-a456-426655440000', pixCity: 'São Paulo',
   terms: 'Aparelhos não retirados em até 90 dias após o aviso poderão ter cobrança de armazenagem.',
 });
 
@@ -47,8 +47,10 @@ for (const [index, [name, phone, deviceType, brand, model, reportedIssue, due, d
     checklist: { screen: reportedIssue.startsWith('Tela') ? 'fail' : 'ok', camera: 'ok', sound: reportedIssue.startsWith('Sem som') ? 'fail' : 'ok', buttons: 'ok', charging: 'untested' } });
   if (diagnosis) await call('PUT', `/orders/${id}`, { ...device, diagnosis });
   if (items.length) await call('PUT', `/orders/${id}/items`, { items: items.map(([kind, description, unitCents]) => ({ kind, description, unitCents, quantity: 1, partId: parts[description] ?? null })) });
-  for (const step of steps)
+  for (const step of steps) {
+    if (step === 'delivered') await call('PUT', `/orders/${id}/checklist/out`, { screen: 'ok', camera: 'ok', sound: 'ok', buttons: 'ok', charging: 'ok' });
     await (step === 'send' || step === 'approve' ? call('POST', `/orders/${id}/quote`, { action: step }) : call('POST', `/orders/${id}/status`, { status: step, ...(step === 'waiting_part' ? { part: { description: 'Teclado IdeaPad 3', supplier: 'Distribuidora Central', eta: day(2) } } : {}) }));
+  }
 }
 await call('POST', '/orders/1/payments', { kind: 'payment', method: 'pix', amountCents: 15000 });
 await call('POST', '/orders/8/payments', { kind: 'payment', method: 'debit', amountCents: 10000 });
@@ -79,5 +81,27 @@ await call('POST', '/used', { ...usado, brand: 'Samsung', model: 'Galaxy A54', s
 await call('POST', '/sales', { payments: [{ method: 'pix', amountCents: 92_000 }], items: [{ description: 'Celular Samsung Galaxy A54, usado, série 356789010000456', quantity: 1, unitCents: 92_000, deviceId: 2 }], customer: { name: 'Igor Matos', phone: '(11) 95555-0203' } });
 const { id: parada } = await call<{ id: number }>('POST', '/parts', { name: 'Tela Moto G7', sku: '7890000000105', quantity: 3, minQuantity: 0, costCents: 14_000, priceCents: 29_000, supplier: 'Distribuidora Central' });
 db.prepare('UPDATE stock_movements SET created_at = ? WHERE part_id = ?').run(new Date(Date.now() - 130 * 86_400_000).toISOString(), parada);
+// Orçamento com opções, venda a prazo com uma parcela vencida, peça separada, comissão paga e metas com o mês anterior.
+const option = { deviceType: 'Celular', brand: 'Apple', model: 'iPhone 12', reportedIssue: 'Tela quebrada depois de uma queda', dueDate: day(3), condition: 'Tampa traseira sem danos', accessories: '' };
+const { id: choice } = await call<{ id: number }>('POST', '/orders', { ...option, customer: { name: 'Renata Dias', phone: '(11) 95555-0211' }, technicianId: 3 });
+await call('PUT', `/orders/${choice}`, { ...option, diagnosis: 'Só a tela foi atingida. A placa e a câmera estão em ordem.' });
+await call('PUT', `/orders/${choice}/items`, { items: [
+  { kind: 'part', description: 'Tela original', quantity: 1, unitCents: 89000, choice: 'Tela', chosen: false }, { kind: 'part', description: 'Tela compatível', quantity: 1, unitCents: 48000, choice: 'Tela', partId: parts['Tela compatível'] },
+  { kind: 'service', description: 'Troca de tela', quantity: 1, unitCents: 12000 }, { kind: 'part', description: 'Película de vidro', quantity: 1, unitCents: 3000, optional: true, partId: parts['Película de vidro'] }] });
+await call('POST', `/orders/${choice}/quote`, { action: 'send' });
+const { id: held } = await call<{ id: number }>('POST', '/orders', { ...option, model: 'iPhone XR', reportedIssue: 'Bateria inchada', customer: { name: 'Davi Moreira', phone: '(11) 95555-0222' }, technicianId: 2 });
+await call('PUT', `/orders/${held}/items`, { items: [{ kind: 'part', description: 'Bateria', quantity: 1, unitCents: 18900, partId: parts['Bateria'] }, { kind: 'service', description: 'Troca de bateria', quantity: 1, unitCents: 8000 }] });
+for (const action of ['send', 'approve']) await call('POST', `/orders/${held}/quote`, { action });
+await call('POST', '/sales', { payments: [{ method: 'pix', amountCents: 20_000 }], installments: [{ due: local, amountCents: 20_000 }, { due: day(30), amountCents: 20_000 }], items: [{ description: 'Caixa de som Bluetooth', quantity: 1, unitCents: 60_000 }], customer: { name: 'Vera Campos', phone: '(11) 95555-0233' } });
+db.prepare('UPDATE sale_installments SET due = ? WHERE sale_id = 5 AND number = 1').run(day(-4));
+const instant = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString();
+db.prepare('UPDATE orders SET created_at = ?, delivered_at = ? WHERE id = 4').run(instant(-6), instant(-4));
+await call('POST', '/admin/commissions', { technicianId: 3, until: day(-4), method: 'pix', totalCents: 2_700 });
+await call('PUT', '/admin/goals', { revenueCents: 400_000, profitCents: 180_000, orders: 12 });
+const past = new Date(now.getFullYear(), now.getMonth() - 1, 1, 12).toISOString().slice(0, 10);
+for (const [description, unitCents] of [['Smartwatch', 69_000], ['Fone Bluetooth', 24_000]] as const) {
+  const { id } = await call<{ id: number }>('POST', '/sales', { payments: [{ method: 'credit', installments: 3, amountCents: unitCents }], items: [{ description, quantity: 1, unitCents }] });
+  db.prepare('UPDATE sales SET day = ?, created_at = ? WHERE id = ?').run(past, `${past}T15:00:00.000Z`, id);
+}
 db.close();
 console.log('Demonstração pronta. Entre com demo@bancada.app e senha demo1234');

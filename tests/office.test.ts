@@ -41,7 +41,7 @@ test('taxa da maquininha fica gravada em cada recebimento e sai do lucro', async
   assert.equal(bad.status, 400);
   assert.match(bad.data.error!, /somam/);
   const { data: [sale] } = await staff<Sale[]>('GET', `/sales/${today}`);
-  assert.deepEqual(sale!.payments, [{ method: 'credit', amountCents: 6000 }, { method: 'cash', amountCents: 4000 }]);
+  assert.deepEqual(sale!.payments, [{ method: 'credit', installments: 1, amountCents: 6000 }, { method: 'cash', installments: 1, amountCents: 4000 }]);
   const closed = await staff<CashDay>('POST', `/admin/cash/${today}/closing`, { openingCents: 0, countedCents: 4000 });
   assert.equal(closed.data.closing!.expectedCents, 4000, 'só a parte em dinheiro vai para a gaveta');
 });

@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { plain } from '../shared/domain.ts';
 
 /** Cada item é uma versão do esquema. Nunca edite um já publicado: acrescente outro. */
 const MIGRATIONS = [`
@@ -212,6 +213,44 @@ CREATE TABLE sale_return_items (
   quantity INTEGER NOT NULL CHECK (quantity > 0), restock INTEGER NOT NULL, PRIMARY KEY (return_id, sale_item_id)
 );
 CREATE INDEX sale_return_items_item ON sale_return_items(sale_item_id);
+`, `
+-- choice: grupo em que o cliente escolhe um item. optional: item que o cliente pode deixar de fora.
+ALTER TABLE order_items ADD COLUMN choice TEXT NOT NULL DEFAULT '';
+ALTER TABLE order_items ADD COLUMN optional INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE order_items ADD COLUMN chosen INTEGER NOT NULL DEFAULT 1;
+-- O que vale na ordem. Toda soma usa esta lista, para uma opção não escolhida nunca ser cobrada.
+CREATE VIEW order_lines AS SELECT * FROM order_items WHERE chosen = 1;
+ALTER TABLE orders ADD COLUMN checklist_out TEXT NOT NULL DEFAULT '';
+ALTER TABLE shop ADD COLUMN installment_fees TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE shop ADD COLUMN goal_revenue_cents INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE shop ADD COLUMN goal_profit_cents INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE shop ADD COLUMN goal_orders INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE payments ADD COLUMN installments INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE sale_payments ADD COLUMN installments INTEGER NOT NULL DEFAULT 1;
+CREATE TABLE sale_installments (
+  id INTEGER PRIMARY KEY, sale_id INTEGER NOT NULL REFERENCES sales(id), number INTEGER NOT NULL, due TEXT NOT NULL,
+  amount_cents INTEGER NOT NULL CHECK (amount_cents > 0)
+);
+CREATE INDEX sale_installments_sale ON sale_installments(sale_id);
+-- Com return_id, a parcela foi abatida por uma devolução: não entrou dinheiro.
+CREATE TABLE installment_payments (
+  id INTEGER PRIMARY KEY, installment_id INTEGER NOT NULL REFERENCES sale_installments(id), user_id INTEGER NOT NULL REFERENCES users(id),
+  method TEXT NOT NULL, installments INTEGER NOT NULL DEFAULT 1, amount_cents INTEGER NOT NULL CHECK (amount_cents > 0), fee_cents INTEGER NOT NULL DEFAULT 0,
+  day TEXT NOT NULL, return_id INTEGER REFERENCES sale_returns(id), created_at TEXT NOT NULL, voided_at TEXT
+);
+CREATE INDEX installment_payments_installment ON installment_payments(installment_id);
+CREATE INDEX installment_payments_day ON installment_payments(day);
+CREATE TABLE sale_notices (
+  id INTEGER PRIMARY KEY, sale_id INTEGER NOT NULL REFERENCES sales(id), kind TEXT NOT NULL, user_id INTEGER NOT NULL REFERENCES users(id), created_at TEXT NOT NULL
+);
+CREATE INDEX sale_notices_sale ON sale_notices(sale_id);
+CREATE TABLE commission_payments (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, technician_id INTEGER NOT NULL REFERENCES users(id), user_id INTEGER NOT NULL REFERENCES users(id),
+  until_day TEXT NOT NULL, amount_cents INTEGER NOT NULL, expense_id INTEGER REFERENCES expenses(id), created_at TEXT NOT NULL, voided_at TEXT
+);
+ALTER TABLE orders ADD COLUMN commission_payment_id INTEGER REFERENCES commission_payments(id);
+CREATE INDEX orders_commission ON orders(commission_payment_id);
+ALTER TABLE customers ADD COLUMN erased_at TEXT;
 `];
 export const SCHEMA_VERSION = MIGRATIONS.length;
 
@@ -220,6 +259,8 @@ export function openDb(path: string, target = MIGRATIONS.length): DatabaseSync {
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
   const db = new DatabaseSync(path);
   db.exec('PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA secure_delete = ON;');
+  // Busca sem diferenciar acentos, que o LIKE do SQLite não ignora.
+  db.function('plain', { deterministic: true }, (value) => plain(String(value ?? '')));
   const { user_version } = db.prepare('PRAGMA user_version').get() as { user_version: number };
   // Guarda uma cópia antes de mudar o esquema de um banco em uso.
   const copy = `${path}.v${user_version}.bak`;

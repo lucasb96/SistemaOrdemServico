@@ -2,19 +2,43 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { Hono } from 'hono';
 import { z } from 'zod';
-import type { ShoppingItem, ShoppingList, User } from '../shared/domain.ts';
+import type { Reservation, ShoppingItem, ShoppingList, User } from '../shared/domain.ts';
 import { requires } from './access.ts';
 import { transaction } from './db.ts';
-import { body, now, queries, required, text } from './http.ts';
+import { body, fail, now, queries, required, text } from './http.ts';
 
 interface Demand { orderId: number; partId: number; needed: number }
 
+/** O conserto ainda não começou, ou parou à espera de peça: o que falta retirar do estoque. */
+const demandOf = (db: DatabaseSync, order: 'o.id' | 'o.quote_decided_at, o.id' = 'o.id') => queries(db).all<Demand>(`SELECT o.id orderId, i.part_id partId, SUM(i.quantity) + COALESCE((SELECT SUM(delta) FROM stock_movements WHERE order_id = o.id AND part_id = i.part_id), 0) needed
+    FROM orders o JOIN order_lines i ON i.order_id = o.id WHERE o.quote_status = 'approved' AND o.status NOT IN ('repairing', 'ready', 'delivered', 'canceled') AND i.part_id IS NOT NULL
+    GROUP BY o.id, i.part_id HAVING needed > 0 ORDER BY ${order}`);
+
+/** Peças separadas para ordens aprovadas. Quem aprovou antes fica com as que há. */
+export function reservations(db: DatabaseSync): (Reservation & { orderId: number })[] {
+  const demand = demandOf(db, 'o.quote_decided_at, o.id');
+  if (!demand.length) return [];
+  const parts = new Map(queries(db).all<{ id: number; name: string; free: number }>('SELECT id, name, quantity free FROM parts').map((p) => [p.id, p]));
+  return demand.map((d) => {
+    const part = parts.get(d.partId)!;
+    const covered = Math.min(d.needed, part.free);
+    part.free -= covered;
+    return { ...d, name: part.name, covered };
+  });
+}
+/** Impede que a peça de uma ordem aprovada saia por outro caminho. A falta de estoque é tratada em moveStock. */
+export function checkFree(db: DatabaseSync, partId: number, quantity: number) {
+  const held = reservations(db).filter((r) => r.partId === partId && r.covered > 0);
+  const part = queries(db).get<{ name: string; stock: number }>('SELECT name, quantity stock FROM parts WHERE id = ?', partId);
+  if (!part || !held.length || part.stock < quantity) return;
+  const reserved = held.reduce((n, r) => n + r.covered, 0);
+  if (part.stock - reserved < quantity)
+    fail(409, `${part.name}: há ${part.stock} em estoque, mas ${reserved === 1 ? '1 está reservada' : `${reserved} estão reservadas`} para ${held.length === 1 ? 'a ordem' : 'as ordens'} ${held.map((r) => String(r.orderId).padStart(4, '0')).join(', ')}.`);
+}
+
 export function shoppingList(db: DatabaseSync): ShoppingItem[] {
   const { all } = queries(db);
-  // O conserto ainda não começou, ou parou à espera de peça: o que falta retirar do estoque.
-  const demand = all<Demand>(`SELECT o.id orderId, i.part_id partId, SUM(i.quantity) + COALESCE((SELECT SUM(delta) FROM stock_movements WHERE order_id = o.id AND part_id = i.part_id), 0) needed
-    FROM orders o JOIN order_items i ON i.order_id = o.id WHERE o.quote_status = 'approved' AND o.status NOT IN ('repairing', 'ready', 'delivered', 'canceled') AND i.part_id IS NOT NULL
-    GROUP BY o.id, i.part_id HAVING needed > 0 ORDER BY o.id`);
+  const demand = demandOf(db);
   const parts = all<{ id: number; name: string; sku: string; supplier: string; stock: number; min: number; costCents: number; orderedAt: string | null; orderedQuantity: number; active: number }>(
     `SELECT id, name, sku, supplier, quantity stock, min_quantity min, cost_cents costCents, ordered_at orderedAt, ordered_quantity orderedQuantity, active FROM parts ORDER BY name COLLATE NOCASE`)
     .map(({ id, min, active, ...p }): ShoppingItem => {

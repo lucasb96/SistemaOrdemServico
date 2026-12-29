@@ -1,5 +1,6 @@
-import { Plus } from 'lucide-react';
+import { HandCoins, Plus } from 'lucide-react';
 import { useState } from 'react';
+import { Link } from 'react-router';
 import { DEFAULT_PERMISSIONS, type Permission, PERMISSION_LABEL, PERMISSIONS, type Role, ROLE_LABEL, ROLES, type User } from '../../shared/domain.ts';
 import { useSession } from '../App.tsx';
 import { api, type ApiError, formValues, percentToInput, readPercent, useAction, useGet } from '../lib.ts';
@@ -34,7 +35,7 @@ export function Team() {
   if (user.role !== 'admin') return <div className="empty"><p>Só administradores podem ver os funcionários.</p></div>;
   return (
     <>
-      <PageHead title="Funcionários" subtitle="Quem entra no sistema e a comissão de cada um.">{!adding && <button className="btn primary" onClick={() => setAdding(true)}><Plus aria-hidden />Cadastrar funcionário</button>}</PageHead>
+      <PageHead title="Funcionários" subtitle="Quem entra no sistema e a comissão de cada um."><Link className="btn" to="/comissoes"><HandCoins aria-hidden />Pagar comissões</Link>{!adding && <button className="btn primary" onClick={() => setAdding(true)}><Plus aria-hidden />Cadastrar funcionário</button>}</PageHead>
       {adding && <AddForm onClose={() => setAdding(false)} onSaved={async () => { await reload(); setAdding(false); }} />}
       {!data ? <Loading error={error} retry={reload} /> : <ul className="card team">{data.map((u) => (
         <li key={u.id}>{editing === u.id ? <EditForm target={u} onClose={() => setEditing(null)} onSaved={reload} /> : <>
