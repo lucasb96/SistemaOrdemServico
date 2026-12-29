@@ -1,0 +1,60 @@
+/** Recria data/demo.db com dados fictícios. Não toca no banco real. */
+import { rmSync } from 'node:fs';
+import { createApp } from './app.ts';
+import { openDb } from './db.ts';
+
+for (const suffix of ['', '-wal', '-shm']) rmSync(`data/demo.db${suffix}`, { force: true });
+const db = openDb('data/demo.db');
+const app = createApp(db);
+let cookie = '';
+
+async function call<T = unknown>(method: string, path: string, body: unknown): Promise<T> {
+  const res = await app.request(`/api${path}`, { method, body: JSON.stringify(body), headers: { 'content-type': 'application/json', cookie } });
+  if (!res.ok) throw new Error(`${path}: ${await res.text()}`);
+  cookie = res.headers.get('set-cookie')?.split(';')[0] ?? cookie;
+  return (await res.json()) as T;
+}
+const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+
+await call('POST', '/setup', { shopName: 'Oficina do Celular', name: 'Marina Prado', email: 'demo@bancada.app', password: 'demo1234' });
+await call('PUT', '/admin/shop', {
+  name: 'Oficina do Celular', phone: '(11) 5555-0100', address: 'Rua das Oficinas, 120', warrantyDays: 90, publicUrl: '',
+  diagnosticFeeCents: 5000, pixKeyType: 'random', pixKey: '123e4567-e12b-12d1-a456-426655440000', pixCity: 'São Paulo',
+  terms: 'Aparelhos não retirados em até 90 dias após o aviso poderão ter cobrança de armazenagem.',
+});
+
+for (const [name, email] of [['Téo Ramos', 'teo@bancada.app'], ['Lia Moura', 'lia@bancada.app']]) await call('POST', '/admin/users', { name, email, password: 'demo1234', role: 'technician' });
+const parts: Record<string, number> = {};
+for (const [name, quantity, minQuantity, costCents, priceCents] of [['Bateria', 6, 2, 9500, 18000], ['Tela compatível', 1, 2, 27000, 48000], ['Conector de carga', 9, 3, 3500, 12000], ['Capinha transparente', 14, 4, 800, 3500], ['Película de vidro', 0, 5, 400, 3000]] as const)
+  parts[name] = (await call<{ id: number }>('POST', '/parts', { name, quantity, minQuantity, costCents, priceCents })).id;
+
+type Seed = [string, string, string, string, string, string, number, string | null, [('service' | 'part'), string, number][], string[]];
+const seeds: Seed[] = [
+  ['Rafael Nogueira', '(11) 95555-0111', 'Notebook', 'Dell', 'Inspiron 15', 'Não liga depois de queda de energia', -1, 'Fonte interna em curto.', [['part', 'Conector de energia', 8900], ['service', 'Reparo na placa', 25000]], ['send', 'approve', 'repairing']],
+  ['Camila Teixeira', '(11) 95555-0122', 'Celular', 'Samsung', 'Galaxy S23', 'Bateria acaba em poucas horas', 2, 'Bateria com desgaste.', [['part', 'Bateria', 18000], ['service', 'Troca de bateria', 8000]], ['send', 'approve', 'ready']],
+  ['João Batista Alves', '(11) 95555-0133', 'Console', 'Sony', 'PlayStation 5', 'Desliga sozinho após 20 minutos', 4, null, [], ['diagnosing']],
+  ['Beatriz Lemos', '(11) 95555-0144', 'Tablet', 'Apple', 'iPad 9', 'Não carrega', 1, 'Conector de carga oxidado.', [['part', 'Conector de carga', 12000], ['service', 'Troca do conector', 15000]], ['send', 'approve', 'delivered']],
+  ['Pedro Sampaio', '(11) 95555-0155', 'Celular', 'Motorola', 'Edge 40', 'Sem som nas ligações', 5, null, [], []],
+  ['Luciana Freitas', '(11) 95555-0166', 'Celular', 'Apple', 'iPhone 13', 'Tela trincada, toque falha no canto', 3, 'Tela danificada. Placa e câmera sem defeito.', [['part', 'Tela compatível', 48000], ['service', 'Troca de tela', 12000]], ['send']],
+];
+for (const [index, [name, phone, deviceType, brand, model, reportedIssue, due, diagnosis, items, steps]] of seeds.entries()) {
+  const device = { deviceType, brand, model, reportedIssue, dueDate: day(due), condition: 'Marcas de uso', accessories: 'Carregador' };
+  const { id } = await call<{ id: number }>('POST', '/orders', { ...device, customer: { name, phone }, technicianId: 2 + (index % 2),
+    checklist: { screen: reportedIssue.startsWith('Tela') ? 'fail' : 'ok', camera: 'ok', sound: reportedIssue.startsWith('Sem som') ? 'fail' : 'ok', buttons: 'ok', charging: 'untested' } });
+  if (diagnosis) await call('PUT', `/orders/${id}`, { ...device, diagnosis });
+  if (items.length) await call('PUT', `/orders/${id}/items`, { items: items.map(([kind, description, unitCents]) => ({ kind, description, unitCents, quantity: 1, partId: parts[description] ?? null })) });
+  for (const step of steps)
+    await (step === 'send' || step === 'approve' ? call('POST', `/orders/${id}/quote`, { action: step }) : call('POST', `/orders/${id}/status`, { status: step }));
+}
+await call('POST', '/orders/1/payments', { kind: 'payment', method: 'pix', amountCents: 15000 });
+await call('POST', '/orders/4/payments', { kind: 'payment', method: 'cash', amountCents: 27000 });
+for (const [name, priceCents, part] of [['Troca de bateria', 8000, 'Bateria'], ['Troca de tela', 12000, 'Tela compatível'], ['Limpeza interna', 9000, null]] as const)
+  await call('POST', '/services', { name, priceCents, partId: part ? parts[part] : null });
+await call('POST', '/sales', { method: 'cash', items: [{ description: 'Capinha transparente', quantity: 2, unitCents: 3500, partId: parts['Capinha transparente'] }] });
+await call('PUT', '/orders/5/unlock', { unlock: { kind: 'pattern', value: '14789' } });
+const now = new Date();
+const local = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+await call('POST', `/admin/cash/${local}/expenses`, { kind: 'bills', description: 'Conta de luz', method: 'cash', amountCents: 18000 });
+db.prepare('UPDATE orders SET quote_sent_at = ? WHERE id = 6').run(new Date(Date.now() - 3 * 86_400_000).toISOString());
+db.close();
+console.log('Demonstração pronta. Entre com demo@bancada.app e senha demo1234');

@@ -1,0 +1,53 @@
+import { dueCents, METHOD_LABEL, METHODS, money, type OrderDetail, orderPix, signedCents, totalCents } from '../../shared/domain.ts';
+import { useSession } from '../App.tsx';
+import { api, formatDateTime, formValues, readMoney, today, useAction } from '../lib.ts';
+import { PixBox } from '../Qr.tsx';
+import { Alert, Field } from '../ui.tsx';
+
+export const paidOf = (o: OrderDetail) => o.payments.reduce((sum, p) => sum + signedCents(p), 0);
+export const balanceOf = (o: OrderDetail) => dueCents(o, totalCents(o.items)) - paidOf(o);
+
+export function Payments({ order, onChange }: { order: OrderDetail; onChange: (order: OrderDetail) => void }) {
+  const { busy, error, run } = useAction();
+  const paid = paidOf(order);
+  const balance = balanceOf(order);
+  const { shop } = useSession();
+  const pix = orderPix(shop, order.id, balance);
+  return (
+    <section className="card stack">
+      <h2>Pagamentos</h2>
+      <dl className="sums">
+        <div><dt>Pago</dt><dd>{money(paid)}</dd></div>
+        <div><dt>{balance < 0 ? 'A devolver' : 'Falta receber'}</dt><dd className={balance < 0 ? 'late' : undefined}>{money(Math.abs(balance))}</dd></div>
+      </dl>
+      {order.payments.length > 0 && <ul className="team">{order.payments.map((p) => (
+        <li key={p.id} className={p.voided ? 'voided' : undefined}>
+          <div><strong>{p.kind === 'refund' && 'Devolução de '}{money(p.amountCents)}</strong><small>{METHOD_LABEL[p.method]}, {formatDateTime(p.createdAt)}, {p.author}{p.voided && ', estornado'}</small></div>
+          {!p.voided && p.day === today() && <button className="btn" disabled={busy} aria-label={`Estornar ${money(p.amountCents)}`}
+            onClick={() => { if (confirm('Estornar este lançamento? Use só para corrigir um erro.')) void run(async () => onChange(await api('POST', `/orders/${order.id}/payments/${p.id}/void`))); }}>Estornar</button>}
+        </li>
+      ))}</ul>}
+      {balance <= 0 && paid <= 0 ? <p className="muted">Para receber, salve antes os itens do orçamento.</p> : (
+        <form className="stack" key={order.payments.length} onSubmit={(e) => {
+          e.preventDefault();
+          const values = formValues(e.currentTarget);
+          const kind = (e.nativeEvent as SubmitEvent).submitter?.getAttribute('value') === 'refund' ? 'refund' : 'payment';
+          void run(async () => onChange(await api('POST', `/orders/${order.id}/payments`, { kind, method: values.method, amountCents: readMoney(values, 'amountCents') })));
+        }}>
+          <div className="grid">
+            <Field label="Valor em reais" name="amountCents" inputMode="decimal" required placeholder="0,00" error={error} />
+            <div className="field"><label htmlFor="pay-method">Forma</label><select id="pay-method" name="method">{METHODS.map((m) => <option key={m} value={m}>{METHOD_LABEL[m]}</option>)}</select></div>
+          </div>
+          <div className="actions">
+            {balance > 0 && <button className="btn primary" value="payment" disabled={busy}>Registrar pagamento</button>}
+            {paid > 0 && <button className="btn" value="refund" disabled={busy}>Registrar devolução</button>}
+          </div>
+        </form>
+      )}
+      {pix && <details><summary>Mostrar Pix para o cliente pagar aqui</summary>
+        <PixBox code={pix} cents={balance} />
+        <p className="muted">Confira o recebimento no aplicativo do banco e registre o pagamento acima. O sistema não é avisado pelo banco.</p></details>}
+      <Alert error={error} />
+    </section>
+  );
+}

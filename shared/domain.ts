@@ -1,0 +1,157 @@
+import { pixPayload } from './pix.ts';
+
+export const STATUSES = [
+  'received', 'diagnosing', 'awaiting_approval', 'approved', 'rejected',
+  'repairing', 'ready', 'delivered', 'canceled',
+] as const;
+export type Status = (typeof STATUSES)[number];
+
+export const STATUS_LABEL: Record<Status, string> = {
+  received: 'Recebido',
+  diagnosing: 'Em análise',
+  awaiting_approval: 'Aguardando aprovação',
+  approved: 'Orçamento aprovado',
+  rejected: 'Orçamento recusado',
+  repairing: 'Em conserto',
+  ready: 'Pronto para retirada',
+  delivered: 'Entregue',
+  canceled: 'Cancelado',
+};
+
+/** Os demais status só mudam pelo fluxo do orçamento. */
+export const MANUAL_STATUSES = [
+  'received', 'diagnosing', 'repairing', 'ready', 'delivered', 'canceled',
+] as const satisfies readonly Status[];
+export type ManualStatus = (typeof MANUAL_STATUSES)[number];
+
+export type QuoteStatus = 'none' | 'sent' | 'approved' | 'rejected';
+
+/** Motivo pelo qual a mudança não é permitida, ou null se puder. */
+export function statusBlock(quote: QuoteStatus, target: ManualStatus): string | null {
+  if (quote === 'sent' && target !== 'canceled')
+    return 'O orçamento está aguardando resposta. Registre a decisão ou reabra o orçamento.';
+  if (quote === 'rejected' && target === 'repairing')
+    return 'O orçamento foi recusado. Reabra o orçamento antes de iniciar o conserto.';
+  return null;
+}
+
+export interface Item { kind: 'service' | 'part'; description: string; quantity: number; unitCents: number; partId: number | null }
+export const money = (cents: number) => (cents / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+export const totalCents = (items: Pick<Item, 'quantity' | 'unitCents'>[]) =>
+  items.reduce((sum, item) => sum + item.quantity * item.unitCents, 0);
+
+export const METHODS = ['cash', 'pix', 'debit', 'credit'] as const;
+export type Method = (typeof METHODS)[number];
+export const METHOD_LABEL: Record<Method, string> = { cash: 'Dinheiro', pix: 'Pix', debit: 'Débito', credit: 'Crédito' };
+export interface Payment {
+  id: number; orderId: number; kind: 'payment' | 'refund'; method: Method; amountCents: number;
+  day: string; createdAt: string; voided: boolean; author: string;
+}
+export const signedCents = (p: Payment) => (p.voided ? 0 : p.kind === 'refund' ? -p.amountCents : p.amountCents);
+/** Quanto o cliente deve pela ordem. Com o orçamento recusado, só a taxa de diagnóstico; ordem cancelada não é cobrada. */
+export const dueCents = (o: { status: Status; quoteStatus: QuoteStatus; diagnosticFeeCents: number }, total: number) =>
+  (o.status === 'canceled' ? 0 : o.quoteStatus === 'rejected' ? o.diagnosticFeeCents : total);
+
+/** Código Pix do saldo da ordem, ou null se não há o que pagar ou a loja não tem chave. */
+export const orderPix = (shop: PixShop, id: number, cents: number) => shopPix(shop, `OS${String(id).padStart(4, '0')}`, cents);
+type PixShop = Pick<Shop, 'name' | 'pixKey' | 'pixCity'>;
+export const shopPix = (shop: PixShop, reference: string, cents: number) =>
+  (shop.pixKey && cents > 0 ? pixPayload({ key: shop.pixKey, name: shop.name, city: shop.pixCity, cents, reference }) : null);
+
+/** Testes feitos na entrada, na frente do cliente. */
+export const CHECKS = ['screen', 'camera', 'sound', 'buttons', 'charging'] as const;
+export type Check = (typeof CHECKS)[number];
+export const CHECK_LABEL: Record<Check, string> = {
+  screen: 'Tela e toque', camera: 'Câmera', sound: 'Som e microfone', buttons: 'Botões', charging: 'Carregamento',
+};
+export const CHECK_RESULTS = ['ok', 'fail', 'untested'] as const;
+export type CheckResult = (typeof CHECK_RESULTS)[number];
+export const CHECK_RESULT_LABEL: Record<CheckResult, string> = { ok: 'Funciona', fail: 'Com defeito', untested: 'Não testado' };
+export type Checklist = Record<Check, CheckResult>;
+
+export interface Part { id: number; name: string; sku: string; quantity: number; minQuantity: number; costCents: number; priceCents: number; active: boolean }
+export interface StockMovement { id: number; orderId: number | null; delta: number; reason: string; createdAt: string; author: string }
+export interface CashDay {
+  day: string; payments: Payment[]; sales: Sale[]; expenses: Expense[];
+  closing: { openingCents: number; expectedCents: number; countedCents: number; note: string; createdAt: string; author: string } | null;
+}
+/** Soma do dia, já descontadas as despesas. Sem `method`, soma todas as formas. */
+export const cashTotals = (d: Pick<CashDay, 'payments' | 'sales' | 'expenses'>, method?: Method) => {
+  const pick = <T extends { method: Method; voided: boolean }>(list: T[]) => list.filter((x) => !x.voided && (!method || x.method === method));
+  const received = pick(d.payments).reduce((n, p) => n + signedCents(p), 0) + pick(d.sales).reduce((n, s) => n + s.totalCents, 0);
+  const spent = pick(d.expenses).reduce((n, e) => n + e.amountCents, 0);
+  return { received, spent, balance: received - spent };
+};
+
+export interface SaleItem { description: string; quantity: number; unitCents: number; partId: number | null }
+export interface Sale { id: number; day: string; method: Method; note: string; createdAt: string; voided: boolean; author: string; items: SaleItem[]; totalCents: number }
+export interface Service { id: number; name: string; priceCents: number; partId: number | null; partName: string | null; active: boolean }
+
+export const EXPENSE_KINDS = ['parts', 'bills', 'salaries', 'withdrawal', 'other'] as const;
+export type ExpenseKind = (typeof EXPENSE_KINDS)[number];
+export const EXPENSE_LABEL: Record<ExpenseKind, string> = {
+  parts: 'Compra de peças', bills: 'Aluguel e contas', salaries: 'Salários e comissões', withdrawal: 'Retirada do dono', other: 'Outras despesas',
+};
+/** Peças entram no lucro pelo custo quando são usadas ou vendidas, e retirada do dono não é custo da loja. */
+export const countsAsCost = (kind: ExpenseKind) => kind !== 'parts' && kind !== 'withdrawal';
+export interface Expense { id: number; day: string; kind: ExpenseKind; description: string; method: Method; amountCents: number; createdAt: string; voided: boolean; author: string }
+
+export interface Report {
+  received: { method: Method; cents: number }[]; opened: number; delivered: number; billedCents: number; partsCostCents: number;
+  averageDays: number | null; feesCents: number; approved: number; rejected: number; warranties: number;
+  technicians: { name: string; delivered: number; billedCents: number }[];
+  sales: number; salesCents: number; salesCostCents: number; expenses: { kind: ExpenseKind; cents: number }[];
+}
+export type BackupSource = 'local' | 'copy';
+export interface BackupPlace { dir: string; last: string | null; error: string; files: string[] }
+export interface BackupStatus extends BackupPlace { copy: BackupPlace | null }
+
+/** Senha para testar o aparelho: texto ou PIN, ou desenho com os pontos de 1 a 9 na ordem. */
+export interface Unlock { kind: 'text' | 'pattern'; value: string }
+export interface Signature { stage: PhotoStage; name: string; createdAt: string }
+
+export type PhotoStage = 'in' | 'out';
+export const STAGE_LABEL: Record<PhotoStage, string> = { in: 'Entrada', out: 'Saída' };
+export const MAX_PHOTOS = 10;
+export interface Photo { id: number; stage: PhotoStage; createdAt: string }
+
+export interface User { id: number; name: string; email: string; role: 'admin' | 'technician'; active: boolean }
+export interface Shop {
+  name: string; phone: string; address: string; warrantyDays: number; terms: string; publicUrl: string;
+  pixKey: string; pixCity: string; diagnosticFeeCents: number;
+}
+/** Acesso por outros aparelhos na rede da loja. `fixed`: definido fora do sistema, pela variável HOST. */
+export interface NetworkStatus { enabled: boolean; url: string | null; fixed: boolean }
+export interface Session { needsSetup: boolean; user: User | null; shop: Shop }
+export interface Customer { id: number; name: string; phone: string; email: string; document: string; notes: string; createdAt: string }
+export interface OrderEvent { id: number; message: string; public: boolean; author: string | null; createdAt: string }
+
+export interface OrderSummary {
+  id: number; status: Status; deviceType: string; brand: string; model: string;
+  customerName: string; customerPhone: string; dueDate: string | null; createdAt: string; totalCents: number; technicianName: string | null;
+}
+export interface OrderList { orders: OrderSummary[]; hasMore: boolean; counts: Partial<Record<Status, number>> }
+
+/** `since` é a data que põe a ordem no grupo: previsão, envio do orçamento ou quando ficou pronta. */
+export interface DashboardOrder extends OrderSummary { token: string; since: string }
+export const QUOTE_WAIT_DAYS = 2;
+export interface Dashboard { late: DashboardOrder[]; today: DashboardOrder[]; waiting: DashboardOrder[]; ready: DashboardOrder[]; lowParts: Pick<Part, 'id' | 'name' | 'quantity' | 'minQuantity'>[] }
+
+export interface OrderDetail extends Omit<OrderSummary, 'customerName' | 'customerPhone' | 'totalCents' | 'technicianName'> {
+  token: string; serial: string; accessories: string; condition: string; reportedIssue: string; diagnosis: string;
+  quoteStatus: QuoteStatus; quoteVersion: number; deliveredAt: string | null;
+  technicianId: number | null; warrantyOf: number | null; warrantyUntil: string | null; warrantyOrders: number[]; payments: Payment[];
+  diagnosticFeeCents: number; checklist: Checklist | null;
+  unlock: Unlock | null; signatures: Signature[];
+  customer: Customer; items: Item[]; events: OrderEvent[]; photos: Photo[];
+}
+
+export interface PublicOrder {
+  id: number; status: Status; device: string; reportedIssue: string; diagnosis: string; firstName: string;
+  dueDate: string | null; createdAt: string; quoteStatus: QuoteStatus; quoteVersion: number; items: Omit<Item, 'partId'>[];
+  dueCents: number; paidCents: number; warrantyUntil: string | null;
+  diagnosticFeeCents: number; checklist: Checklist | null; pix: string | null;
+  photos: Photo[];
+  events: Pick<OrderEvent, 'id' | 'message' | 'createdAt'>[];
+  shop: Pick<Shop, 'name' | 'phone' | 'address'>;
+}

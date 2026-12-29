@@ -1,0 +1,165 @@
+import { existsSync, mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+
+/** Cada item é uma versão do esquema. Nunca edite um já publicado: acrescente outro. */
+const MIGRATIONS = [`
+CREATE TABLE shop (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  name TEXT NOT NULL DEFAULT 'Minha assistência', phone TEXT NOT NULL DEFAULT '',
+  address TEXT NOT NULL DEFAULT '', warranty_days INTEGER NOT NULL DEFAULT 90,
+  terms TEXT NOT NULL DEFAULT '', public_url TEXT NOT NULL DEFAULT ''
+);
+INSERT INTO shop (id) VALUES (1);
+CREATE TABLE users (
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL UNIQUE,
+  password_hash TEXT NOT NULL, role TEXT NOT NULL CHECK (role IN ('admin','technician')),
+  active INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE sessions (
+  token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), expires_at TEXT NOT NULL
+);
+CREATE TABLE customers (
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL, phone TEXT NOT NULL, email TEXT NOT NULL DEFAULT '',
+  document TEXT NOT NULL DEFAULT '', notes TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL
+);
+CREATE TABLE orders (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, customer_id INTEGER NOT NULL REFERENCES customers(id),
+  token TEXT NOT NULL UNIQUE, status TEXT NOT NULL DEFAULT 'received',
+  device_type TEXT NOT NULL, brand TEXT NOT NULL, model TEXT NOT NULL, serial TEXT NOT NULL,
+  accessories TEXT NOT NULL, condition TEXT NOT NULL, reported_issue TEXT NOT NULL,
+  diagnosis TEXT NOT NULL DEFAULT '', due_date TEXT,
+  quote_status TEXT NOT NULL DEFAULT 'none', quote_version INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL, delivered_at TEXT
+);
+CREATE INDEX orders_status ON orders(status);
+CREATE INDEX orders_customer ON orders(customer_id);
+CREATE TABLE order_items (
+  id INTEGER PRIMARY KEY, order_id INTEGER NOT NULL REFERENCES orders(id),
+  kind TEXT NOT NULL CHECK (kind IN ('service','part')), description TEXT NOT NULL,
+  quantity INTEGER NOT NULL CHECK (quantity > 0), unit_cents INTEGER NOT NULL CHECK (unit_cents >= 0)
+);
+CREATE INDEX items_order ON order_items(order_id);
+CREATE TABLE order_events (
+  id INTEGER PRIMARY KEY, order_id INTEGER NOT NULL REFERENCES orders(id),
+  user_id INTEGER REFERENCES users(id), message TEXT NOT NULL,
+  public INTEGER NOT NULL, created_at TEXT NOT NULL
+);
+CREATE INDEX events_order ON order_events(order_id);
+`, `
+CREATE TABLE photos (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, order_id INTEGER NOT NULL REFERENCES orders(id),
+  stage TEXT NOT NULL CHECK (stage IN ('in','out')), user_id INTEGER NOT NULL REFERENCES users(id),
+  created_at TEXT NOT NULL, jpeg BLOB NOT NULL
+);
+CREATE INDEX photos_order ON photos(order_id);
+`, `
+ALTER TABLE orders ADD COLUMN technician_id INTEGER REFERENCES users(id);
+ALTER TABLE orders ADD COLUMN warranty_of INTEGER REFERENCES orders(id);
+ALTER TABLE orders ADD COLUMN warranty_until TEXT;
+ALTER TABLE orders ADD COLUMN quote_decided_at TEXT;
+UPDATE orders SET quote_decided_at = (
+  SELECT MAX(created_at) FROM order_events WHERE order_id = orders.id
+  AND (message LIKE 'Orçamento aprovado%' OR message LIKE 'Orçamento recusado%')
+) WHERE quote_status IN ('approved', 'rejected');
+UPDATE orders SET warranty_until = date(delivered_at, '+' || (SELECT warranty_days FROM shop) || ' days')
+  WHERE status = 'delivered' AND quote_status <> 'rejected' AND (SELECT warranty_days FROM shop) > 0;
+CREATE INDEX orders_warranty ON orders(warranty_of);
+CREATE TABLE parts (
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL, sku TEXT NOT NULL,
+  quantity INTEGER NOT NULL CHECK (quantity >= 0), min_quantity INTEGER NOT NULL,
+  cost_cents INTEGER NOT NULL, price_cents INTEGER NOT NULL, active INTEGER NOT NULL DEFAULT 1
+);
+ALTER TABLE order_items ADD COLUMN part_id INTEGER REFERENCES parts(id);
+ALTER TABLE order_items ADD COLUMN cost_cents INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE stock_movements (
+  id INTEGER PRIMARY KEY, part_id INTEGER NOT NULL REFERENCES parts(id), order_id INTEGER REFERENCES orders(id),
+  user_id INTEGER NOT NULL REFERENCES users(id), delta INTEGER NOT NULL, reason TEXT NOT NULL, created_at TEXT NOT NULL
+);
+CREATE INDEX movements_part ON stock_movements(part_id);
+CREATE INDEX movements_order ON stock_movements(order_id);
+CREATE TABLE payments (
+  id INTEGER PRIMARY KEY, order_id INTEGER NOT NULL REFERENCES orders(id), user_id INTEGER NOT NULL REFERENCES users(id),
+  kind TEXT NOT NULL CHECK (kind IN ('payment','refund')), method TEXT NOT NULL,
+  amount_cents INTEGER NOT NULL CHECK (amount_cents > 0), day TEXT NOT NULL, created_at TEXT NOT NULL, voided_at TEXT
+);
+CREATE INDEX payments_order ON payments(order_id);
+CREATE INDEX payments_day ON payments(day);
+CREATE TABLE cash_closings (
+  day TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), opening_cents INTEGER NOT NULL,
+  expected_cents INTEGER NOT NULL, counted_cents INTEGER NOT NULL, note TEXT NOT NULL, created_at TEXT NOT NULL
+);
+`, `
+ALTER TABLE shop ADD COLUMN pix_key TEXT NOT NULL DEFAULT '';
+ALTER TABLE shop ADD COLUMN pix_city TEXT NOT NULL DEFAULT '';
+ALTER TABLE shop ADD COLUMN diagnostic_fee_cents INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE shop ADD COLUMN lan_access INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE orders ADD COLUMN diagnostic_fee_cents INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE orders ADD COLUMN checklist TEXT NOT NULL DEFAULT '';
+`, `
+ALTER TABLE shop ADD COLUMN backup_copy_dir TEXT NOT NULL DEFAULT '';
+ALTER TABLE orders ADD COLUMN unlock TEXT NOT NULL DEFAULT '';
+ALTER TABLE orders ADD COLUMN quote_sent_at TEXT;
+ALTER TABLE orders ADD COLUMN ready_at TEXT;
+UPDATE orders SET
+  quote_sent_at = (SELECT MAX(created_at) FROM order_events WHERE order_id = orders.id AND message = 'Orçamento disponível para aprovação'),
+  ready_at = (SELECT MAX(created_at) FROM order_events WHERE order_id = orders.id AND message = 'Pronto para retirada');
+CREATE TABLE signatures (
+  order_id INTEGER NOT NULL REFERENCES orders(id), stage TEXT NOT NULL CHECK (stage IN ('in','out')), name TEXT NOT NULL,
+  png BLOB NOT NULL, user_id INTEGER NOT NULL REFERENCES users(id), created_at TEXT NOT NULL, PRIMARY KEY (order_id, stage)
+);
+CREATE TABLE sales (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL REFERENCES users(id), method TEXT NOT NULL, note TEXT NOT NULL,
+  day TEXT NOT NULL, created_at TEXT NOT NULL, voided_at TEXT
+);
+CREATE INDEX sales_day ON sales(day);
+CREATE TABLE sale_items (
+  id INTEGER PRIMARY KEY, sale_id INTEGER NOT NULL REFERENCES sales(id), part_id INTEGER REFERENCES parts(id), description TEXT NOT NULL,
+  quantity INTEGER NOT NULL CHECK (quantity > 0), unit_cents INTEGER NOT NULL CHECK (unit_cents >= 0), cost_cents INTEGER NOT NULL
+);
+CREATE INDEX sale_items_sale ON sale_items(sale_id);
+CREATE TABLE expenses (
+  id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), kind TEXT NOT NULL, description TEXT NOT NULL, method TEXT NOT NULL,
+  amount_cents INTEGER NOT NULL CHECK (amount_cents > 0), day TEXT NOT NULL, created_at TEXT NOT NULL, voided_at TEXT
+);
+CREATE INDEX expenses_day ON expenses(day);
+CREATE TABLE services (
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL, price_cents INTEGER NOT NULL, part_id INTEGER REFERENCES parts(id), active INTEGER NOT NULL DEFAULT 1
+);
+`];
+export const SCHEMA_VERSION = MIGRATIONS.length;
+
+/** `target` só é usado nos testes, para criar bancos de versões antigas. */
+export function openDb(path: string, target = MIGRATIONS.length): DatabaseSync {
+  if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
+  const db = new DatabaseSync(path);
+  db.exec('PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA secure_delete = ON;');
+  const { user_version } = db.prepare('PRAGMA user_version').get() as { user_version: number };
+  // Guarda uma cópia antes de mudar o esquema de um banco em uso.
+  const copy = `${path}.v${user_version}.bak`;
+  if (user_version > 0 && user_version < target && !existsSync(copy)) db.prepare('VACUUM INTO ?').run(copy);
+  migrate(db, target);
+  return db;
+}
+
+export function migrate(db: DatabaseSync, target = MIGRATIONS.length) {
+  const { user_version } = db.prepare('PRAGMA user_version').get() as { user_version: number };
+  for (let version = user_version; version < target; version++) {
+    transaction(db, () => {
+      db.exec(MIGRATIONS[version]!);
+      db.exec(`PRAGMA user_version = ${version + 1}`);
+    });
+  }
+}
+
+export function transaction<T>(db: DatabaseSync, run: () => T): T {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const result = run();
+    db.exec('COMMIT');
+    return result;
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}

@@ -1,0 +1,150 @@
+import type { ReactNode } from 'react';
+import { useState } from 'react';
+import { Link } from 'react-router';
+import { type CashDay, cashTotals, countsAsCost, EXPENSE_KINDS, EXPENSE_LABEL, type Method, METHOD_LABEL, METHODS, money, type Report } from '../../shared/domain.ts';
+import { useSession } from '../App.tsx';
+import { api, formatDate, formatDateTime, formValues, osNumber, readMoney, today, useAction, useGet } from '../lib.ts';
+import { Alert, Field, Loading } from '../ui.tsx';
+
+function AdminOnly({ children }: { children: ReactNode }) {
+  return useSession().user.role === 'admin' ? children : <div className="empty"><p>Só administradores podem ver esta página.</p></div>;
+}
+export const Cash = () => <AdminOnly><CashPage /></AdminOnly>;
+export const Reports = () => <AdminOnly><ReportsPage /></AdminOnly>;
+
+function CashPage() {
+  const [day, setDay] = useState(today);
+  const { data, error, reload, setData } = useGet<CashDay>(`/admin/cash/${day}`);
+  const sum = (method?: Method) => cashTotals(data!, method);
+  return (
+    <>
+      <div className="page-head"><h1>Caixa</h1><div className="field"><label htmlFor="day">Dia</label><input id="day" type="date" max={today()} value={day} onChange={(e) => e.target.value && setDay(e.target.value)} /></div></div>
+      {!data || data.day !== day ? <Loading error={error} retry={reload} /> : <div className="columns">
+        <div className="stack"><section className="card stack"><h2>Recebido em {formatDate(day)}</h2>
+          {data.payments.length + data.sales.length ? <table className="lines"><tbody>{data.payments.map((p) => (
+            <tr key={p.id} className={p.voided ? 'voided' : undefined}><td><Link to={`/ordens/${p.orderId}`}>Ordem {osNumber(p.orderId)}</Link><small>{p.kind === 'refund' && 'Devolução, '}{METHOD_LABEL[p.method]}, {formatDateTime(p.createdAt)}, {p.author}{p.voided && ', estornado'}</small></td>
+              <td className="num">{money(p.kind === 'refund' ? -p.amountCents : p.amountCents)}</td></tr>
+          ))}{data.sales.map((s) => (
+            <tr key={`v${s.id}`} className={s.voided ? 'voided' : undefined}><td>Venda de balcão<small>{s.items.map((i) => i.description).join(', ')}</small><small>{METHOD_LABEL[s.method]}, {formatDateTime(s.createdAt)}, {s.author}{s.voided && ', cancelada'}</small></td><td className="num">{money(s.totalCents)}</td></tr>
+          ))}</tbody></table> : <p className="muted">Nada recebido neste dia.</p>}
+        </section>
+        <Expenses key={day} data={data} onChange={setData} /></div>
+        <div className="stack">
+          <section className="card stack"><h2>Saldo do dia</h2>
+            <table className="lines"><thead><tr><th>Forma</th><th className="num">Entrou</th><th className="num">Saiu</th></tr></thead>
+              <tbody>{METHODS.map((m) => <tr key={m}><td>{METHOD_LABEL[m]}</td><td className="num">{money(sum(m).received)}</td><td className="num">{money(sum(m).spent)}</td></tr>)}</tbody>
+              <tfoot><tr><th scope="row">Saldo</th><td className="num" colSpan={2}>{money(sum().balance)}</td></tr></tfoot></table></section>
+          <Closing key={day} data={data} cash={sum('cash').balance} onChange={setData} />
+        </div>
+      </div>}
+    </>
+  );
+}
+
+function Expenses({ data, onChange }: { data: CashDay; onChange: (d: CashDay) => void }) {
+  const { busy, error, run } = useAction();
+  const [open, setOpen] = useState(false);
+  const path = `/admin/cash/${data.day}/expenses`;
+  return (
+    <section className="card stack"><div className="split"><h2>Despesas</h2>{!data.closing && !open && <button className="btn" onClick={() => setOpen(true)}>Registrar despesa</button>}</div>
+      {open && !data.closing && <form className="stack" onSubmit={(e) => {
+        e.preventDefault();
+        const values = formValues(e.currentTarget);
+        void run(async () => { onChange(await api('POST', path, { ...values, amountCents: readMoney(values, 'amountCents') })); setOpen(false); });
+      }}>
+        <div className="grid">
+          <div className="field"><label htmlFor="expense-kind">Tipo</label><select id="expense-kind" name="kind" defaultValue="bills">{EXPENSE_KINDS.map((k) => <option key={k} value={k}>{EXPENSE_LABEL[k]}</option>)}</select></div>
+          <Field label="Descrição" name="description" required maxLength={200} placeholder="Conta de luz" error={error} />
+          <Field label="Valor em reais" name="amountCents" inputMode="decimal" required placeholder="0,00" error={error} />
+          <div className="field"><label htmlFor="expense-method">Forma</label><select id="expense-method" name="method">{METHODS.map((m) => <option key={m} value={m}>{METHOD_LABEL[m]}</option>)}</select></div>
+        </div>
+        <div className="actions"><button className="btn primary" disabled={busy}>Salvar despesa</button><button type="button" className="btn" onClick={() => setOpen(false)}>Descartar</button></div>
+      </form>}
+      {data.expenses.length ? <ul className="team">{data.expenses.map((x) => (
+        <li key={x.id} className={x.voided ? 'voided' : undefined}><div><strong>{money(x.amountCents)}</strong> {x.description}<small>{EXPENSE_LABEL[x.kind]}, {METHOD_LABEL[x.method]}, {x.author}{x.voided && ', cancelada'}</small></div>
+          {!x.voided && !data.closing && <button className="btn" disabled={busy} aria-label={`Cancelar despesa ${x.description}`} onClick={() => { if (confirm('Cancelar esta despesa?')) void run(async () => onChange(await api('POST', `${path}/${x.id}/void`))); }}>Cancelar</button>}</li>
+      ))}</ul> : !open && <p className="muted">Nenhuma despesa neste dia.</p>}
+      <Alert error={error} />
+    </section>
+  );
+}
+
+function Closing({ data, cash, onChange }: { data: CashDay; cash: number; onChange: (d: CashDay) => void }) {
+  const { busy, error, run } = useAction();
+  const c = data.closing;
+  const path = `/admin/cash/${data.day}/closing`;
+  if (c) {
+    const difference = c.countedCents - c.expectedCents;
+    return (
+      <section className="card stack"><h2>Caixa fechado</h2>
+        <table className="lines"><tbody>
+          <tr><td>Troco inicial</td><td className="num">{money(c.openingCents)}</td></tr>
+          <tr><td>Esperado na gaveta</td><td className="num">{money(c.expectedCents)}</td></tr>
+          <tr><td>Contado</td><td className="num">{money(c.countedCents)}</td></tr></tbody>
+          <tfoot><tr><th scope="row">{difference < 0 ? 'Faltou' : difference > 0 ? 'Sobrou' : 'Diferença'}</th><td className={difference ? 'num late' : 'num'}>{money(Math.abs(difference))}</td></tr></tfoot></table>
+        {c.note && <p>{c.note}</p>}
+        <p className="muted">Fechado por {c.author}, {formatDateTime(c.createdAt)}</p>
+        <div><button className="btn" disabled={busy} onClick={() => { if (confirm('Reabrir o caixa? A contagem deste dia será apagada.')) void run(async () => onChange(await api('DELETE', path))); }}>Reabrir caixa</button></div>
+        <Alert error={error} />
+      </section>
+    );
+  }
+  return (
+    <form className="card stack" onSubmit={(e) => {
+      e.preventDefault();
+      const values = formValues(e.currentTarget);
+      void run(async () => onChange(await api('POST', path, { openingCents: readMoney(values, 'openingCents'), countedCents: readMoney(values, 'countedCents'), note: values.note })));
+    }}>
+      <h2>Fechar o caixa</h2>
+      <p className="muted">Saldo em dinheiro no dia: {money(cash)}. Depois de fechar, este dia não aceita novos lançamentos.</p>
+      <Field label="Troco inicial em reais" name="openingCents" inputMode="decimal" required defaultValue="0,00" error={error} />
+      <Field label="Dinheiro contado na gaveta" name="countedCents" inputMode="decimal" required placeholder="0,00" error={error} />
+      <Field label="Observação" name="note" maxLength={500} error={error} />
+      <Alert error={error} />
+      <div><button className="btn primary" disabled={busy}>Fechar caixa</button></div>
+    </form>
+  );
+}
+
+/** Evita mostrar "-R$ 0,00". */
+const minus = (cents: number) => money(cents ? -cents : 0);
+
+function ReportsPage() {
+  const [range, setRange] = useState({ from: `${today().slice(0, 8)}01`, to: today() });
+  const { data: r, error, loading, reload } = useGet<Report>(`/admin/reports?from=${range.from}&to=${range.to}`);
+  const expense = (k: string) => r?.expenses.find((x) => x.kind === k)?.cents ?? 0;
+  const operating = EXPENSE_KINDS.filter(countsAsCost).reduce((n, k) => n + expense(k), 0);
+  const spent = EXPENSE_KINDS.reduce((n, k) => n + expense(k), 0);
+  const received = r?.received.reduce((n, x) => n + x.cents, 0) ?? 0;
+  const profit = r ? r.billedCents + r.feesCents + r.salesCents - r.partsCostCents - r.salesCostCents - operating : 0;
+  const decided = r ? r.approved + r.rejected : 0;
+  const Row = ({ label, children }: { label: string; children: ReactNode }) => <tr><td>{label}</td><td className="num">{children}</td></tr>;
+  return (
+    <>
+      <div className="page-head"><h1>Relatórios</h1><div className="actions">{(['from', 'to'] as const).map((k) => (
+        <div className="field" key={k}><label htmlFor={k}>{k === 'from' ? 'De' : 'Até'}</label><input id={k} type="date" value={range[k]} onChange={(e) => e.target.value && setRange({ ...range, [k]: e.target.value })} /></div>
+      ))}</div></div>
+      {!r ? <Loading error={error} retry={reload} /> : <div className="reports" aria-busy={loading}>
+        <section className="card stack"><h2>Lucro do período</h2>
+          <table className="lines"><tbody><Row label="Ordens entregues e taxas de diagnóstico">{money(r.billedCents + r.feesCents)}</Row><Row label="Vendas de balcão">{money(r.salesCents)}</Row>
+            <Row label="Custo das peças usadas e vendidas">{minus(r.partsCostCents + r.salesCostCents)}</Row>{EXPENSE_KINDS.filter(countsAsCost).map((k) => <Row key={k} label={EXPENSE_LABEL[k]}>{minus(expense(k))}</Row>)}</tbody>
+            <tfoot><Row label={profit < 0 ? 'Prejuízo' : 'Lucro'}>{money(Math.abs(profit))}</Row></tfoot></table>
+          <p className="muted">Compra de peças e retirada do dono não entram aqui: a peça conta pelo custo quando é usada ou vendida, e a retirada é uso do lucro.</p></section>
+        <section className="card stack"><h2>Dinheiro que entrou e saiu</h2>
+          <table className="lines"><tbody><Row label="Recebido">{money(received)}</Row>{EXPENSE_KINDS.map((k) => <Row key={k} label={EXPENSE_LABEL[k]}>{minus(expense(k))}</Row>)}</tbody>
+            <tfoot><Row label="Saldo">{money(received - spent)}</Row></tfoot></table></section>
+        <section className="card stack"><h2>Recebido por forma</h2>
+          <table className="lines"><tbody>{METHODS.map((m) => <Row key={m} label={METHOD_LABEL[m]}>{money(r.received.find((x) => x.method === m)?.cents ?? 0)}</Row>)}</tbody>
+            <tfoot><Row label="Total">{money(received)}</Row></tfoot></table></section>
+        <section className="card stack"><h2>Ordens entregues</h2>
+          <table className="lines"><tbody><Row label="Quantidade">{r.delivered}</Row><Row label="Valor dos serviços e peças">{money(r.billedCents)}</Row><Row label="Taxas de diagnóstico de recusados">{money(r.feesCents)}</Row><Row label="Custo das peças do estoque">{money(r.partsCostCents)}</Row></tbody>
+            <tfoot><Row label="Sobra antes de outras despesas">{money(r.billedCents + r.feesCents - r.partsCostCents)}</Row></tfoot></table></section>
+        <section className="card stack"><h2>Atendimento</h2>
+          <table className="lines"><tbody><Row label="Vendas de balcão">{r.sales}</Row><Row label="Ordens abertas">{r.opened}</Row><Row label="Tempo médio até a entrega">{r.averageDays === null ? 'Sem entregas' : `${r.averageDays.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} dias`}</Row>
+            <Row label="Orçamentos aprovados">{r.approved}</Row><Row label="Orçamentos recusados">{r.rejected}{decided > 0 && ` (${Math.round((r.rejected / decided) * 100)}%)`}</Row><Row label="Garantias acionadas">{r.warranties}</Row></tbody></table></section>
+        <section className="card stack"><h2>Entregas por técnico</h2>
+          {r.technicians.length ? <table className="lines"><tbody>{r.technicians.map((t, i) => <tr key={i}><td>{t.name}<small>{t.delivered} {t.delivered === 1 ? 'ordem' : 'ordens'}</small></td><td className="num">{money(t.billedCents)}</td></tr>)}</tbody></table> : <p className="muted">Nenhuma entrega no período.</p>}</section>
+      </div>}
+    </>
+  );
+}
