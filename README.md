@@ -55,12 +55,7 @@ Abra http://localhost:4181 e entre com `demo@bancada.app` e senha `demo1234`. Os
 
 ## Instalar no Windows
 
-```bash
-npm install
-npm run instalador
-```
-
-O comando cria `release/Bancada-Instalador.exe`, com tudo embutido: o computador da loja não precisa ter o Node. Gerar o instalador exige Node.js 26. Abra o arquivo e confirme. O Bancada ganha atalho na área de trabalho e no menu Iniciar, abre em janela própria, sem usar o navegador, e aparece em **Aplicativos instalados**, por onde também se desinstala.
+Baixe o `Bancada-Instalador.exe` na página de [Releases](../../releases), abra e confirme. O Bancada ganha atalho na área de trabalho e no menu Iniciar, abre em janela própria, sem usar o navegador, e aparece em **Aplicativos instalados**, por onde também se desinstala.
 
 - O sistema abre em tela cheia. Os botões de minimizar, sair da tela cheia e fechar ficam no fim do menu. F11 e Alt+F4 também funcionam.
 - A janela usa o WebView2, que já vem no Windows 11 e na maioria dos Windows 10. Se faltar, o programa avisa e abre a página da Microsoft para instalar. Só funciona em Windows de 64 bits.
@@ -101,9 +96,12 @@ Para restaurar, use **Ajustes**. Os dados atuais são guardados antes da troca, 
 ## Desenvolvimento
 
 ```bash
+npm install
 npm run dev   # interface em http://localhost:5173, API na porta 4180
 npm test
 ```
+
+Para gerar o instalador, use `npm run instalador` no Windows de 64 bits com Node.js 26. O arquivo sai em `release/Bancada-Instalador.exe`, com tudo embutido.
 
 React e TypeScript na interface, Hono no servidor e o SQLite embutido no Node. As regras de situação e orçamento ficam em `shared/domain.ts`; estoque, caixa e relatórios, em `server/management.ts`; a planilha, em `server/export.ts`; os textos do WhatsApp, em `shared/messages.ts`; o Pix, em `shared/pix.ts`; o instalador do Windows, em `server/desktop.ts` e `build/instalador.ts`; a janela do programa, em `build/programa/Bancada.cs`.
 
