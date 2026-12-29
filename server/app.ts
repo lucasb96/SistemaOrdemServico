@@ -270,8 +270,8 @@ export function createApp(db: DatabaseSync, backups?: Backups, network?: Network
     const user = sessionUser(c);
     const session: Session = { needsSetup: !hasUsers(), user, shop: shop(),
       needsRecovery: user?.role === 'admin' && get("SELECT 1 FROM users WHERE id = ? AND recovery_hash = ''", user.id) !== undefined };
-    // Antes do login, só a cor. O nome da loja pode ser o de uma pessoa.
-    if (!user) session.shop = { name: '', phone: '', address: '', warrantyDays: 0, terms: '', publicUrl: '', pixKey: '', pixCity: '', diagnosticFeeCents: 0,
+    // Visitantes só precisam do nome da loja.
+    if (!user) session.shop = { name: session.shop.name, phone: '', address: '', warrantyDays: 0, terms: '', publicUrl: '', pixKey: '', pixCity: '', diagnosticFeeCents: 0,
       messages: DEFAULT_MESSAGES, reviewUrl: '', commissionBase: 'total', debitFeeBps: 0, creditFeeBps: 0, themeColor: session.shop.themeColor, installmentFees: [], quoteDays: 0, saleWarrantyDays: 0 };
     return c.json(session);
   });

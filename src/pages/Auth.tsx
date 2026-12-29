@@ -9,13 +9,13 @@ const TEXT: Record<Mode, { path: string; intro: string; button: string }> = {
   recover: { path: '/recover', intro: 'Administradores entram com o código de recuperação gerado em Ajustes. Técnicos pedem uma senha nova a um administrador.', button: 'Trocar senha e entrar' },
 };
 
-export function Auth({ setup, onDone }: { setup: boolean; onDone: () => Promise<void> }) {
+export function Auth({ setup, shopName, onDone }: { setup: boolean; shopName: string; onDone: () => Promise<void> }) {
   const [recovering, setRecovering] = useState(false);
   const mode: Mode = setup ? 'setup' : recovering ? 'recover' : 'login';
-  return <main className="auth"><AuthForm key={mode} mode={mode} onDone={onDone} onSwitch={() => setRecovering(!recovering)} /></main>;
+  return <main className="auth"><AuthForm key={mode} mode={mode} shopName={shopName} onDone={onDone} onSwitch={() => setRecovering(!recovering)} /></main>;
 }
 
-function AuthForm({ mode, onDone, onSwitch }: { mode: Mode; onDone: () => Promise<void>; onSwitch: () => void }) {
+function AuthForm({ mode, shopName, onDone, onSwitch }: { mode: Mode; shopName: string; onDone: () => Promise<void>; onSwitch: () => void }) {
   const { busy, error, run } = useAction();
   const { path, intro, button } = TEXT[mode];
   const creating = mode !== 'login';
@@ -26,7 +26,7 @@ function AuthForm({ mode, onDone, onSwitch }: { mode: Mode; onDone: () => Promis
       void run(async () => { await api('POST', path, values); await onDone(); });
     }}>
       <div>
-        <h1>{mode === 'setup' ? 'Configure sua assistência' : mode === 'recover' ? 'Esqueci a senha' : 'Bancada'}</h1>
+        <h1>{mode === 'setup' ? 'Configure sua assistência' : mode === 'recover' ? 'Esqueci a senha' : shopName}</h1>
         <p className="muted">{intro}</p>
       </div>
       {mode === 'setup' && <Field label="Nome da loja" name="shopName" required maxLength={120} error={error} />}
