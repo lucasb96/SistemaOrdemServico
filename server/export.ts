@@ -40,6 +40,9 @@ export function registerExportRoutes(api: Hono<{ Variables: { user: User } }>, d
     const sales = all<{ day: string; at: string; id: number; method: Method; cents: number; fee: number; author: string }>(
       `SELECT s.day, s.created_at at, s.id, p.method, p.amount_cents cents, p.fee_cents fee, u.name author
        FROM sales s JOIN sale_payments p ON p.sale_id = s.id JOIN users u ON u.id = s.user_id WHERE s.voided_at IS NULL AND s.day BETWEEN ? AND ?`, from, to);
+    const returns = all<{ day: string; at: string; id: number; method: Method; cents: number; fee: number; author: string }>(
+      `SELECT r.day, r.created_at at, r.sale_id id, r.method, r.amount_cents cents, r.fee_cents fee, u.name author
+       FROM sale_returns r JOIN users u ON u.id = r.user_id WHERE r.voided_at IS NULL AND r.amount_cents > 0 AND r.day BETWEEN ? AND ?`, from, to);
     const expenses = all<Pick<Expense, 'day' | 'kind' | 'description' | 'method' | 'author'> & { at: string; cents: number }>(
       `SELECT e.day, e.created_at at, e.kind, e.description, e.method, e.amount_cents cents, u.name author
        FROM expenses e JOIN users u ON u.id = e.user_id WHERE e.voided_at IS NULL AND e.day BETWEEN ? AND ?`, from, to);
@@ -48,6 +51,7 @@ export function registerExportRoutes(api: Hono<{ Variables: { user: User } }>, d
     const entries = [
       ...payments.map((p) => ({ ...p, cells: row(p.day, p.kind === 'refund' ? 'Devolução' : 'Pagamento', `Ordem ${osNumber(p.id)}, ${p.customer}`, p.method, p.kind === 'refund' ? null : p.cents, p.kind === 'refund' ? p.cents : null, p.author, p.fee) })),
       ...sales.map((s) => ({ ...s, cells: row(s.day, 'Venda de balcão', `Venda ${s.id}`, s.method, s.cents, null, s.author, s.fee) })),
+      ...returns.map((r) => ({ ...r, cells: row(r.day, 'Devolução', `Venda ${r.id}`, r.method, null, r.cents, r.author, r.fee) })),
       ...expenses.map((e) => ({ ...e, cells: row(e.day, EXPENSE_LABEL[e.kind], e.description, e.method, null, e.cents, e.author) })),
     ].sort((a, b) => (a.day === b.day ? a.at.localeCompare(b.at) : a.day.localeCompare(b.day)));
     return { name: 'Caixa', header: ['Dia', 'Tipo', 'Descrição', 'Forma', 'Entrou', 'Saiu', 'Taxa do cartão', 'Registrado por'], widths: [12, 22, 40, 12, 14, 14, 15, 24], rows: entries.map((e) => e.cells) };
@@ -55,10 +59,14 @@ export function registerExportRoutes(api: Hono<{ Variables: { user: User } }>, d
 
   const sales = (from: string, to: string): Sheet => ({
     name: 'Vendas', header: ['Dia', 'Venda', 'Produto', 'Quantidade', 'Valor unitário', 'Total', 'Custo', 'Forma'], widths: [12, 9, 40, 12, 15, 14, 14, 12],
-    rows: all<{ day: string; id: number; description: string; quantity: number; unit: number; cost: number; methods: string }>(
+    // Devoluções entram com sinal de menos, para a soma ser a mesma do Resumo.
+    rows: all<{ day: string; id: number; description: string; quantity: number; unit: number; cost: number; methods: string | null }>(
       `SELECT s.day, s.id, i.description, i.quantity, i.unit_cents unit, i.cost_cents cost, (SELECT group_concat(method) FROM sale_payments WHERE sale_id = s.id) methods FROM sales s JOIN sale_items i ON i.sale_id = s.id
-       WHERE s.voided_at IS NULL AND s.day BETWEEN ? AND ? ORDER BY s.id, i.id`, from, to)
-      .map((i) => [date(i.day), i.id, i.description, i.quantity, money(i.unit), money(i.quantity * i.unit), money(i.quantity * i.cost), i.methods.split(',').map((m) => METHOD_LABEL[m as Method]).join(' e ')]),
+       WHERE s.voided_at IS NULL AND s.day BETWEEN ? AND ?
+       UNION ALL SELECT r.day, r.sale_id, 'Devolvido: ' || i.description, -ri.quantity, i.unit_cents, i.cost_cents * ri.restock, r.method
+       FROM sale_returns r JOIN sale_return_items ri ON ri.return_id = r.id JOIN sale_items i ON i.id = ri.sale_item_id WHERE r.voided_at IS NULL AND r.day BETWEEN ? AND ?
+       ORDER BY 1, 2`, from, to, from, to)
+      .map((i) => [date(i.day), i.id, i.description, i.quantity, money(i.unit), money(i.quantity * i.unit), money(i.quantity * i.cost), i.methods?.split(',').map((m) => METHOD_LABEL[m as Method]).join(' e ') ?? 'Troca']),
   });
 
   const orders = (from: string, to: string): Sheet => ({

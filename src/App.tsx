@@ -1,8 +1,9 @@
-import { Banknote, Boxes, CalendarClock, ChartNoAxesColumn, CirclePlus, ClipboardList, IdCard, LayoutDashboard, LogOut, type LucideIcon, Maximize2, Menu, Minus, Plus, Settings as Gear, ShoppingBag, Users, Wallet, Wrench, X } from 'lucide-react';
+import { Banknote, Boxes, CalendarClock, CalendarDays, ChartNoAxesColumn, CirclePlus, ClipboardList, IdCard, LayoutDashboard, LogOut, type LucideIcon, Maximize2, Menu, Minus, Plus, Settings as Gear, ShoppingBag, ShoppingCart, Smartphone, Users, Wallet, Wrench, X } from 'lucide-react';
 import { createContext, useContext, useEffect, useRef } from 'react';
 import { Link, NavLink, Outlet, Route, Routes, useLocation } from 'react-router';
-import type { Session, Shop, User } from '../shared/domain.ts';
+import { can, type Permission, ROLE_LABEL, type Session, type Shop, type User } from '../shared/domain.ts';
 import { api, useAction, useGet } from './lib.ts';
+import { Agenda } from './pages/Agenda.tsx';
 import { Auth } from './pages/Auth.tsx';
 import { Balances } from './pages/Balances.tsx';
 import { Bills } from './pages/Bills.tsx';
@@ -18,18 +19,23 @@ import { NewOrder } from './pages/NewOrder.tsx';
 import { Order } from './pages/Order.tsx';
 import { Orders } from './pages/Orders.tsx';
 import { Print } from './pages/Print.tsx';
+import { Profit } from './pages/Profit.tsx';
+import { PaymentReceipt, SaleReceipt, UsedReceipt } from './pages/Receipt.tsx';
+import { SaleHistory, SalePage } from './pages/Sale.tsx';
 import { Sales } from './pages/Sales.tsx';
 import { Services } from './pages/Services.tsx';
 import { Settings } from './pages/Settings.tsx';
+import { Shopping } from './pages/Shopping.tsx';
 import { Sign } from './pages/Sign.tsx';
 import { Stock } from './pages/Stock.tsx';
 import { Team } from './pages/Team.tsx';
 import { Track } from './pages/Track.tsx';
+import { UsedList, UsedPage } from './pages/Used.tsx';
 import { program } from './program.ts';
 import { applyTheme } from './theme.ts';
 import { Loading, Toaster } from './ui.tsx';
 
-interface AppSession { user: User; shop: Shop; needsRecovery: boolean; reload: () => Promise<void> }
+interface AppSession { user: User; shop: Shop; needsRecovery: boolean; can: (permission: Permission) => boolean; reload: () => Promise<void> }
 const SessionContext = createContext<AppSession | null>(null);
 export const useSession = () => useContext(SessionContext)!;
 
@@ -40,11 +46,20 @@ export function App() {
       <Route element={<Staff />}>
         <Route path="/ordens/:id/imprimir" element={<Print />} />
         <Route path="/ordens/:id/etiqueta" element={<Label />} />
+        <Route path="/ordens/:id/recibo/:pagamento" element={<PaymentReceipt />} />
+        <Route path="/vendas/:id/recibo" element={<SaleReceipt />} />
+        <Route path="/usados/:id/recibo" element={<UsedReceipt />} />
         <Route path="/ordens/:id/assinar/:etapa" element={<Sign />} />
         <Route element={<Layout />}>
           <Route index element={<Dashboard />} />
           <Route path="/ordens" element={<Orders />} />
+          <Route path="/agenda" element={<Agenda />} />
           <Route path="/vendas" element={<Sales />} />
+          <Route path="/vendas/historico" element={<SaleHistory />} />
+          <Route path="/vendas/:id" element={<SalePage />} />
+          <Route path="/usados" element={<UsedList />} />
+          <Route path="/usados/:id" element={<UsedPage />} />
+          <Route path="/compras" element={<Shopping />} />
           <Route path="/receber" element={<Balances />} />
           <Route path="/servicos" element={<Services />} />
           <Route path="/ordens/nova" element={<NewOrder />} />
@@ -59,6 +74,7 @@ export function App() {
           <Route path="/estoque" element={<Stock />} />
           <Route path="/caixa" element={<Cash />} />
           <Route path="/relatorios" element={<Reports />} />
+          <Route path="/relatorios/lucro" element={<Profit />} />
           <Route path="/funcionarios" element={<Team />} />
           <Route path="/ajustes/:secao?" element={<Settings />} />
           <Route path="*" element={<div className="empty"><p>Página não encontrada.</p><Link className="btn" to="/ordens">Ver ordens</Link></div>} />
@@ -79,7 +95,8 @@ function Staff() {
   useEffect(() => { if (color) applyTheme(color); }, [color]);
   if (!data) return <Loading error={error} retry={reload} />;
   if (!data.user) return <><Auth setup={data.needsSetup} shopName={data.shop.name} onDone={reload} /><div className="window-corner"><WindowControls /></div></>;
-  return <SessionContext value={{ user: data.user, shop: data.shop, needsRecovery: data.needsRecovery, reload }}><Outlet /></SessionContext>;
+  const { user } = data;
+  return <SessionContext value={{ user, shop: data.shop, needsRecovery: data.needsRecovery, can: (permission) => can(user, permission), reload }}><Outlet /></SessionContext>;
 }
 
 /** Em tela cheia a janela não tem barra de título, então os botões dela ficam aqui. Só aparece no programa instalado. */
@@ -95,15 +112,15 @@ function WindowControls() {
   );
 }
 
-type NavItem = [path: string, label: string, icon: LucideIcon, adminOnly?: boolean];
+type NavItem = [path: string, label: string, icon: LucideIcon, only?: 'admin' | Permission];
 const NAV: [group: string, items: NavItem[]][] = [
-  ['Atendimento', [['/', 'Painel', LayoutDashboard], ['/ordens', 'Ordens', ClipboardList], ['/vendas', 'Vendas', ShoppingBag], ['/clientes', 'Clientes', Users]]],
-  ['Estoque', [['/estoque', 'Peças', Boxes], ['/servicos', 'Serviços', Wrench]]],
-  ['Financeiro', [['/receber', 'A receber', Banknote], ['/contas', 'Contas a pagar', CalendarClock, true], ['/caixa', 'Caixa', Wallet, true], ['/relatorios', 'Relatórios', ChartNoAxesColumn, true]]],
-  ['Loja', [['/funcionarios', 'Funcionários', IdCard, true], ['/ajustes', 'Ajustes', Gear]]],
+  ['Atendimento', [['/', 'Painel', LayoutDashboard], ['/agenda', 'Agenda', CalendarDays], ['/ordens', 'Ordens', ClipboardList], ['/vendas', 'Vendas', ShoppingBag], ['/clientes', 'Clientes', Users]]],
+  ['Estoque', [['/estoque', 'Peças', Boxes], ['/compras', 'Lista de compras', ShoppingCart], ['/usados', 'Usados', Smartphone], ['/servicos', 'Serviços', Wrench]]],
+  ['Financeiro', [['/receber', 'A receber', Banknote], ['/contas', 'Contas a pagar', CalendarClock, 'admin'], ['/caixa', 'Caixa', Wallet, 'cash'], ['/relatorios', 'Relatórios', ChartNoAxesColumn, 'admin']]],
+  ['Loja', [['/funcionarios', 'Funcionários', IdCard, 'admin'], ['/ajustes', 'Ajustes', Gear]]],
 ];
-const NavGroups = ({ admin }: { admin: boolean }) => NAV.map(([group, items]) => (
-  <div key={group} className="nav-group"><p aria-hidden>{group}</p><ul aria-label={group}>{items.filter(([, , , only]) => admin || !only).map(([to, label, Icon]) => (
+const NavGroups = ({ user }: { user: User }) => NAV.map(([group, items]) => [group, items.filter(([, , , only]) => !only || (only === 'admin' ? user.role === 'admin' : can(user, only)))] as const).map(([group, items]) => (
+  <div key={group} className="nav-group"><p aria-hidden>{group}</p><ul aria-label={group}>{items.map(([to, label, Icon]) => (
     <li key={to}><NavLink to={to} end={to === '/'}><Icon aria-hidden />{label}</NavLink></li>))}</ul></div>
 ));
 
@@ -112,11 +129,10 @@ function Layout() {
   const { busy, run } = useAction();
   const menu = useRef<HTMLDialogElement>(null);
   const { pathname } = useLocation();
-  const admin = user.role === 'admin';
   useEffect(() => { menu.current?.close(); window.scrollTo(0, 0); }, [pathname]);
   const account = (
     <div className="account">
-      <div><strong>{user.name}</strong><small>{admin ? 'Administrador' : 'Técnico'}</small></div>
+      <div><strong>{user.name}</strong><small>{ROLE_LABEL[user.role]}</small></div>
       <button className="icon-btn" aria-label="Sair" title="Sair" disabled={busy}
         onClick={() => run(async () => { await api('POST', '/logout'); await reload(); })}><LogOut aria-hidden /></button>
     </div>
@@ -127,7 +143,7 @@ function Layout() {
       <header className="sidebar">
         <Link to="/" className="brand">{shop.name}</Link>
         <Link to="/ordens/nova" className="btn new-order"><Plus aria-hidden />Nova ordem</Link>
-        <nav aria-label="Principal"><NavGroups admin={admin} /></nav>
+        <nav aria-label="Principal"><NavGroups user={user} /></nav>
         {account}
         <WindowControls />
       </header>
@@ -141,7 +157,7 @@ function Layout() {
       </nav>
       <dialog ref={menu} className="menu" aria-label="Menu" onClick={(e) => { if (e.target === e.currentTarget || (e.target as Element).closest('a')) e.currentTarget.close(); }}>
         <div className="menu-body"><div className="split"><strong>{shop.name}</strong><button className="icon-btn" aria-label="Fechar menu" onClick={() => menu.current?.close()}><X aria-hidden /></button></div>
-          <nav aria-label="Todas as páginas"><NavGroups admin={admin} /></nav>{account}</div>
+          <nav aria-label="Todas as páginas"><NavGroups user={user} /></nav>{account}</div>
       </dialog>
     </div>
   );

@@ -3,10 +3,12 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { Hono } from 'hono';
 import { z } from 'zod';
 import { money, type User } from '../shared/domain.ts';
+import { requires } from './access.ts';
 import type { Audit } from './audit.ts';
 import { addBill } from './bills.ts';
 import { transaction } from './db.ts';
 import { body, cents, fail, now, queries, required, text } from './http.ts';
+import { moveStock, receiveStock } from './stock.ts';
 
 /** Com dois cadastros no mesmo código, o leitor não saberia qual escolher. */
 export function checkCode(db: DatabaseSync, sku: string, id = 0) {
@@ -16,15 +18,13 @@ export function checkCode(db: DatabaseSync, sku: string, id = 0) {
 
 export function registerInventoryRoutes(api: Hono<{ Variables: { user: User } }>, db: DatabaseSync, audit: Audit) {
   const { get, run } = queries(db);
-  const move = (partId: number, userId: number, delta: number, reason: string) => {
-    run('UPDATE parts SET quantity = quantity + ? WHERE id = ?', delta, partId);
-    run('INSERT INTO stock_movements (part_id, user_id, delta, reason, created_at) VALUES (?, ?, ?, ?, ?)', partId, userId, delta, reason, now());
-  };
   const quantity = z.int('Use um número inteiro.').min(1, 'Quantidade inválida.').max(99_999);
 
   api.get('/invoices/:key{\\d+}', (c) => c.json(get(
     'SELECT i.created_at createdAt, u.name author FROM invoices i JOIN users u ON u.id = i.user_id WHERE i.key = ?', c.req.param('key')) ?? null));
   api.post('/parts/invoice', async (c) => {
+    requires(c, 'stock');
+    requires(c, 'prices');
     const v = await body(c, z.object({
       key: z.string().regex(/^(\d{44})?$/), number: text(20), supplier: text(200), updateCosts: z.boolean(),
       items: z.array(z.object({ partId: z.int().nullable(), name: required(200), sku: text(60), quantity, costCents: cents, priceCents: cents })).min(1, 'Escolha pelo menos um produto.').max(500),
@@ -48,7 +48,9 @@ export function registerInventoryRoutes(api: Hono<{ Variables: { user: User } }>
             audit(user.id, 'stock', `${part.name}: Custo: de ${money(part.cost)} para ${money(item.costCents)}, pela ${label}`);
           }
         }
-        move(id, user.id, item.quantity, label.slice(0, 200));
+        receiveStock(db, id, user.id, item.quantity, label.slice(0, 200));
+        // O último fornecedor é a melhor pista de onde comprar de novo.
+        if (v.supplier) run('UPDATE parts SET supplier = ? WHERE id = ?', v.supplier, id);
       }
       for (const [i, bill] of v.bills.entries())
         addBill(db, user.id, { kind: 'parts', description: `${label}${v.bills.length > 1 ? `, parcela ${i + 1} de ${v.bills.length}` : ''}`, amountCents: bill.amountCents, due: bill.due, monthly: false });
@@ -58,6 +60,7 @@ export function registerInventoryRoutes(api: Hono<{ Variables: { user: User } }>
   });
 
   api.post('/parts/count', async (c) => {
+    requires(c, 'stock');
     const v = await body(c, z.object({
       items: z.array(z.object({ partId: z.int(), expected: z.int().min(0), counted: z.int('Use um número inteiro.').min(0).max(99_999) })).min(1, 'Conte pelo menos uma peça.').max(5000),
     }));
@@ -68,7 +71,7 @@ export function registerInventoryRoutes(api: Hono<{ Variables: { user: User } }>
         // Uma venda no meio da contagem mudaria o resultado sem ninguém perceber.
         if (part.quantity !== item.expected) fail(409, `${part.name} teve movimento durante a contagem: eram ${item.expected}, agora são ${part.quantity}. Conte essa peça de novo.`);
         if (item.counted === item.expected) continue;
-        move(item.partId, c.var.user.id, item.counted - item.expected, 'Contagem de estoque');
+        moveStock(db, item.partId, c.var.user.id, item.counted - item.expected, 'Contagem de estoque');
         audit(c.var.user.id, 'stock', `${part.name}: contagem mudou a quantidade de ${item.expected} para ${item.counted}`);
         adjusted++;
       }

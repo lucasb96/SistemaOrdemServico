@@ -1,6 +1,6 @@
 # Documentação técnica do Bancada
 
-Para quem vai manter, adaptar ou avaliar o código. Vale para a versão 0.5.0. O uso das telas está no [manual](manual.md).
+Para quem vai manter, adaptar ou avaliar o código. Vale para a versão 0.6.0. O uso das telas está no [manual](manual.md).
 
 - [Visão geral](#visão-geral)
 - [Organização do código](#organização-do-código)
@@ -50,10 +50,17 @@ O mesmo servidor atende a janela, os celulares e a página do cliente. Ele roda 
 | `server/app.ts` | Sessão, clientes, ordens, orçamento, fotos, página do cliente e administração |
 | `server/export.ts`, `server/xlsx.ts` | Planilha do período e gravador de `.xlsx`, sem dependências |
 | `server/management.ts` | Painel, pagamentos, saldos em aberto, estoque, caixa e relatórios |
-| `server/sales.ts` | Vendas, serviços prontos e despesas |
+| `server/sales.ts` | Vendas, trocas, devoluções, serviços prontos e despesas |
+| `server/used.ts` | Aparelhos usados e seus gastos |
+| `server/shopping.ts` | Lista de compras e fornecedores |
+| `server/profit.ts` | Lucro por serviço, produto e marca, e peças paradas |
+| `server/stock.ts` | Movimentação de estoque usada pelas outras partes |
+| `server/customers.ts` | Escolha ou cadastro de cliente dentro de outra operação |
+| `server/access.ts` | Verificação de permissões |
+| `server/vault.ts` | Criptografia da segunda cópia |
 | `server/bills.ts` | Contas a pagar |
 | `server/inventory.ts` | Entrada pela nota e contagem de estoque |
-| `server/followup.ts` | Telefones repetidos, histórico do aparelho e aparelhos esquecidos |
+| `server/followup.ts` | Agenda, telefones repetidos, histórico do aparelho e aparelhos esquecidos |
 | `server/audit.ts` | Registro de mudanças |
 | `server/intake.ts` | Senha do aparelho e assinaturas |
 | `server/backup.ts` | Cópias diárias, segunda cópia e restauração |
@@ -151,6 +158,9 @@ SQLite em modo WAL, com chaves estrangeiras ativas e `secure_delete`, que sobres
 | `payments` | Pagamentos e devoluções das ordens |
 | `parts`, `stock_movements` | Estoque e movimentações |
 | `sales`, `sale_items`, `sale_payments` | Vendas de balcão, itens e formas de pagamento |
+| `sale_returns`, `sale_return_items` | Devoluções. Em uma troca, apontam para a venda nova |
+| `used_devices`, `used_costs` | Aparelhos comprados para revenda e seus gastos |
+| `suppliers` | Telefone de cada fornecedor, pelo nome |
 | `invoices` | Notas de fornecedor já importadas |
 | `bills` | Contas a pagar. `expense_id` aponta para a despesa do pagamento, e `next_id`, para a conta do mês seguinte |
 | `notices` | Conversas abertas no WhatsApp, por ordem |
@@ -164,7 +174,7 @@ Convenções:
 - **Dinheiro** é inteiro em centavos (`*_cents`).
 - **Instantes** são texto ISO em UTC (`*_at`). **Dias** são `AAAA-MM-DD` no fuso do servidor (`day`, `due_date`, `warranty_until`).
 - **Lançamentos** financeiros não são apagados: recebem `voided_at`.
-- **`orders.checklist` e `orders.unlock`** guardam JSON, ou texto vazio. **`shop.messages`** guarda só os textos diferentes do original.
+- **`orders.checklist` e `orders.unlock`** guardam JSON, ou texto vazio. **`users.permissions`** guarda uma lista em JSON. **`shop.messages`** guarda só os textos diferentes do original.
 - **Percentuais** são inteiros em centésimos (`commission_bps`, `debit_fee_bps`: 1250 é 12,5%).
 
 ### Migrações
@@ -182,6 +192,12 @@ A ordem tem duas informações separadas: a situação (`status`) e o orçamento
 `waiting_part` guarda peça, fornecedor e previsão em `orders.part_*`. A API só os devolve à equipe e enquanto a ordem está nessa situação.
 
 `quote_version` aumenta a cada envio. A resposta do cliente informa a versão que ele viu, e uma versão antiga recebe erro 409.
+
+`quote_until` é preenchido no envio com `shop.quote_days` (0 deixa vazio). Depois desse dia, a rota pública recusa a resposta com 409. `renew` recalcula o prazo sem mudar a versão, e a equipe pode registrar a resposta mesmo com o prazo vencido.
+
+### Permissões
+
+`users.role` é `admin`, `technician` ou `attendant`. `can(user, permissão)` é verdadeiro para administradores e, para os demais, consulta `users.permissions`. No servidor, `requires` responde 403. A interface esconde os botões com a mesma função, mas quem decide é o servidor. Ao atualizar para a versão 0.6.0, os técnicos existentes recebem as permissões do que já podiam fazer.
 
 ### Valor devido
 
@@ -203,9 +219,24 @@ A taxa é copiada da loja na abertura da ordem, então mudar o padrão não afet
 
 - `cashTotals` soma pagamentos e vendas e desconta despesas. O fechamento usa só a parte em dinheiro.
 - `fee_cents` guarda a taxa da maquininha de cada pagamento e venda, calculada por `cardFee` no recebimento. Na devolução, é negativa.
-- A soma de `sale_payments` é sempre igual ao total da venda.
+- A soma de `sale_payments` é igual ao total da venda, menos o crédito de troca.
 - Com o dia fechado, nada é lançado, estornado ou cancelado nele.
 - O lucro usa ordens **entregues** no período, taxas, vendas, custo das peças e despesas em que `countsAsCost` é verdadeiro. O quadro de dinheiro usa a data do **recebimento** e todas as despesas.
+
+### Troca e devolução
+
+- Uma devolução não altera a venda original: ela é lançada no próprio dia, e `sale_return_items` limita a quantidade ao que foi vendido.
+- Na troca, `sales.credit_cents` guarda a parte paga com a devolução. A soma de `sale_payments` é o total menos esse crédito. Sobra de crédito volta como dinheiro na própria devolução.
+- Item com defeito não volta ao estoque, e o custo dele continua no lucro como perda.
+- Cancelar a venda nova desfaz a troca inteira.
+
+### Aparelhos usados
+
+A compra e os gastos em dinheiro geram despesas do tipo `devices`, que `countsAsCost` ignora. O custo entra no lucro pela venda, em `sale_items.cost_cents`, com a soma da compra e dos gastos. Essas despesas só podem ser desfeitas pela tela do aparelho.
+
+### Lista de compras
+
+A quantidade sugerida considera o estoque, o que as ordens aprovadas ainda vão retirar e o que já foi pedido (`parts.ordered_quantity`). `receiveStock` abate o pedido a cada entrada. Peças fora do estoque vêm de `orders.part_*`.
 
 ### Contas a pagar
 
@@ -253,7 +284,7 @@ Todas as rotas começam com `/api` e trocam JSON, exceto o envio de fotos, que u
 |---|---|
 | 400 | Dados inválidos |
 | 401 | Sem sessão |
-| 403 | Exige administrador |
+| 403 | Exige administrador ou uma permissão |
 | 404 | Não encontrado |
 | 409 | A regra de negócio não permite agora |
 | 429 | Muitas tentativas de login |
@@ -275,22 +306,24 @@ Todas as rotas começam com `/api` e trocam JSON, exceto o envio de fotos, que u
 | Rota | Uso |
 |---|---|
 | `GET /dashboard` | Painel do dia |
-| `GET /team` | Funcionários ativos, para escolher o responsável |
+| `GET /team` | Administradores e técnicos ativos, para escolher o responsável |
+| `GET /agenda` | Ordens em aberto para 7 dias a partir de `from`, mais as atrasadas e as sem data |
 | `GET /network` | Situação do acesso pela rede |
 | `POST /password` | Troca a própria senha |
 | `GET /customers`, `POST /customers` | Busca (`q`) e cadastro |
 | `GET /customers/by-phone`, `GET /customers/duplicates` | Donos de um telefone (`phone`) e grupos de telefone igual |
 | `GET /devices` | Ordens do mesmo número de série (`serial`) |
 | `GET /forgotten` | Aparelhos prontos há 30 dias ou mais |
-| `GET /customers/:id`, `PUT /customers/:id` | Cliente com as ordens, e edição |
+| `GET /customers/:id`, `PUT /customers/:id` | Cliente com as ordens e as compras, e edição |
 | `GET /orders`, `POST /orders` | Lista (`status`, `q`, `mine`, `offset`; 50 por página) e abertura |
 | `GET /orders/:id`, `PUT /orders/:id` | Ordem completa, e edição do aparelho e diagnóstico |
 | `PUT /orders/:id/technician` | Responsável |
+| `PUT /orders/:id/due` | Previsão de entrega |
 | `PUT /orders/:id/checklist` | Verificação na entrada |
 | `PUT /orders/:id/unlock` | Senha do aparelho |
 | `PUT /orders/:id/fee` | Taxa de diagnóstico |
 | `PUT /orders/:id/items` | Itens do orçamento |
-| `POST /orders/:id/quote` | `send`, `approve`, `reject` ou `reopen` |
+| `POST /orders/:id/quote` | `send`, `approve`, `reject`, `renew` ou `reopen` |
 | `POST /orders/:id/status` | Situação. Com `waiting_part`, aceita `part` (`description`, `supplier`, `eta`) |
 | `POST /orders/:id/warranty` | Abre ordem de garantia |
 | `POST /orders/:id/notes` | Anotação |
@@ -307,9 +340,18 @@ Todas as rotas começam com `/api` e trocam JSON, exceto o envio de fotos, que u
 | `POST /parts/count` | Contagem de estoque, tudo ou nada |
 | `GET /balances` | Saldos em aberto |
 | `GET /services`, `POST /services`, `PUT /services/:id` | Serviços prontos |
-| `GET /sales/:day`, `POST /sales`, `POST /sales/:id/void` | Vendas de balcão |
+| `GET /sales`, `GET /sales/:day` | Busca de vendas (`q`, `offset`) e vendas de um dia |
+| `GET /sales/:id`, `POST /sales`, `POST /sales/:id/void` | Venda completa, registro (com `customer`, `warrantyDays` e `exchange`) e cancelamento |
+| `POST /sales/:id/returns`, `POST /sales/:id/returns/:return/void` | Devolução e cancelamento dela |
+| `GET /used`, `POST /used`, `GET /used/:id`, `PUT /used/:id` | Aparelhos usados |
+| `POST /used/:id/cancel` | Cancela a compra |
+| `POST /used/:id/costs`, `POST /used/:id/costs/:cost/remove` | Gastos do aparelho |
+| `GET /shopping`, `POST /shopping/ordered` | Lista de compras e marcação do que foi pedido |
+| `PUT /suppliers` | Telefone do fornecedor |
 
 ### Administrador
+
+As rotas de `/admin/cash` também aceitam a permissão `cash`, exceto reabrir o caixa.
 
 | Rota | Uso |
 |---|---|
@@ -328,10 +370,12 @@ Todas as rotas começam com `/api` e trocam JSON, exceto o envio de fotos, que u
 | `POST /admin/cash/:day/closing`, `DELETE /admin/cash/:day/closing` | Fecha e reabre o caixa |
 | `POST /admin/cash/:day/expenses`, `POST /admin/cash/:day/expenses/:id/void` | Despesas |
 | `GET /admin/reports` | Relatório (`from`, `to`) |
+| `GET /admin/profit` | Lucro por serviço, produto e marca (`from`, `to`) |
 | `GET /admin/export` | Planilha do período (`from`, `to`) |
 | `GET /admin/backup`, `POST /admin/backup` | Situação e cópia imediata |
-| `PUT /admin/backup/copy` | Pasta da segunda cópia |
-| `POST /admin/backup/restore` | Restaura uma cópia |
+| `PUT /admin/backup/copy` | Pasta da segunda cópia, com senha opcional |
+| `PUT /admin/backup/password` | Senha da segunda cópia. Vazia, desliga |
+| `POST /admin/backup/restore` | Restaura uma cópia, com `password` se ela for protegida |
 
 ## Segurança e privacidade
 
@@ -344,13 +388,15 @@ Todas as rotas começam com `/api` e trocam JSON, exceto o envio de fotos, que u
 - **Rede:** por padrão, só o próprio computador acessa. Ligado na rede local, o tráfego é HTTP, sem criptografia.
 - **Conteúdo:** a política de segurança do navegador só aceita scripts do próprio sistema.
 
-O banco e os backups **não são criptografados** e contêm nome, telefone, CPF ou CNPJ, fotos, assinaturas e, até a entrega, a senha do aparelho. Quem copia o arquivo lê tudo. A loja é responsável por esses dados perante a LGPD.
+O banco e as cópias locais **não são criptografados**, e a segunda cópia só é quando tem senha. Eles contêm nome, telefone, CPF ou CNPJ, fotos, assinaturas e, até a entrega, a senha do aparelho. Quem copia um arquivo sem senha lê tudo. A loja é responsável por esses dados perante a LGPD.
 
 ## Backup e restauração
 
 - A cópia usa a função de backup do SQLite, então é íntegra mesmo com o sistema em uso.
 - Existe um arquivo por dia (`bancada-AAAA-MM-DD.db`), substituído por cópias mais novas do mesmo dia. Ficam os 7 mais recentes.
 - A segunda cópia é uma réplica da primeira em outra pasta. Se falhar, a primeira continua válida, e o sistema tenta de novo a cada hora.
+- Com senha, cada arquivo da segunda cópia termina em `.bancada` e usa AES-256-GCM, com chave derivada por scrypt e sal gravado no arquivo. O banco guarda o sal e a chave, nunca a senha: por isso, este computador restaura sem perguntar. Trocar a senha regrava as cópias da pasta.
+- Ao escolher uma pasta que já tem a cópia do dia, feita por outro computador, ela é renomeada para `bancada-ja-estava-aqui-…` em vez de substituída.
 - A restauração confere a integridade, recusa cópias de versões mais novas, aplica as migrações que faltam, guarda os dados atuais e só então troca o conteúdo. As opções deste computador (rede e segunda cópia) são mantidas, e todas as sessões são encerradas.
 
 ## Interface
@@ -374,6 +420,7 @@ O banco e os backups **não são criptografados** e contêm nome, telefone, CPF 
 | `tests/counter.test.ts` | Vendas, despesas, serviços, senha, assinaturas, painel e restauração |
 | `tests/shop.test.ts` | Recuperação de senha, espera de peça, saldos, comissão, códigos, mensagens e planilha |
 | `tests/office.test.ts` | Taxa do cartão, pagamento dividido, clientes repetidos, nota, contagem, contas, esquecidos, registro de mudanças e cores |
+| `tests/growth.test.ts` | Cliente e garantia na venda, trocas, permissões, validade, lista de compras, agenda, usados, lucro por item e cópia com senha |
 | `tests/lib.test.ts` | Funções da interface |
 
 O GitHub roda a compilação e os testes a cada envio, no Windows e no Linux.
@@ -411,5 +458,6 @@ Cada instalação atende uma loja. Para várias, rode uma instância por loja, c
 - Uma taxa única para o crédito, sem distinguir parcelas.
 - O aviso no WhatsApp é contado quando a conversa é aberta, não quando a mensagem é enviada.
 - Sem atualização automática.
+- O IMEI de aparelhos usados não é consultado.
 - O nome digitado na aprovação e a assinatura na tela são registros simples, sem certificado digital.
 - O programa instalado exige Windows 10 ou 11 de 64 bits.

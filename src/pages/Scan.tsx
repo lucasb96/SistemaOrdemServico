@@ -14,7 +14,7 @@ export function CodeField({ parts, onFound, notFound }: { parts: Part[] | undefi
     if (!parts) { setProblem('O estoque ainda está carregando. Leia de novo.'); return; }
     const found = findByCode(parts, code);
     if (found.length === 1) setProblem(onFound(found[0]!) ?? null);
-    else setProblem(found.length ? `Há mais de uma peça com o código ${code.trim()}. Corrija em Estoque.` : <>Nenhuma peça com o código {code.trim()}. {notFound?.(code.trim())}</>);
+    else setProblem(found.length ? `Há mais de uma peça com o código ${code.trim()}. Corrija em Peças.` : <>Nenhuma peça com o código {code.trim()}. {notFound?.(code.trim())}</>);
     setCode('');
   };
   return (

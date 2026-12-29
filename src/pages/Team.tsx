@@ -1,19 +1,30 @@
 import { Plus } from 'lucide-react';
 import { useState } from 'react';
-import type { User } from '../../shared/domain.ts';
+import { DEFAULT_PERMISSIONS, type Permission, PERMISSION_LABEL, PERMISSIONS, type Role, ROLE_LABEL, ROLES, type User } from '../../shared/domain.ts';
 import { useSession } from '../App.tsx';
 import { api, type ApiError, formValues, percentToInput, readPercent, useAction, useGet } from '../lib.ts';
 import { Alert, Field, Loading, PageHead } from '../ui.tsx';
 
-const Role = ({ value = 'technician', id }: { value?: User['role']; id: string }) => (
-  <div className="field"><label htmlFor={id}>Acesso</label>
-    <select id={id} name="role" defaultValue={value}><option value="technician">Técnico: ordens e clientes</option><option value="admin">Administrador: acesso total</option></select></div>
-);
+const ROLE_HINT: Record<Role, string> = {
+  admin: 'Pode tudo, inclusive relatórios, ajustes e funcionários.', technician: 'Atende, conserta e pode ser o responsável por ordens.', attendant: 'Atende e vende, mas não aparece como responsável por consertos.',
+};
+/** Tipo de acesso e o que a pessoa pode além do atendimento. Trocar o tipo sugere as permissões dele. */
+function Access({ role: initial = 'technician', permissions = DEFAULT_PERMISSIONS[initial], id }: { role?: Role; permissions?: readonly Permission[]; id: string }) {
+  const [role, setRole] = useState(initial);
+  const [allowed, setAllowed] = useState(permissions);
+  return (
+    <>
+      <div className="half field"><label htmlFor={id}>Acesso</label>
+        <select id={id} name="role" value={role} onChange={(e) => { const next = e.target.value as Role; setRole(next); setAllowed(next === initial ? permissions : DEFAULT_PERMISSIONS[next]); }}>{ROLES.toReversed().map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}</select><small>{ROLE_HINT[role]}</small></div>
+      {role !== 'admin' && <fieldset><legend>Também pode</legend>{PERMISSIONS.map((p) => <label key={p} className="check"><input type="checkbox" name={`can-${p}`} checked={allowed.includes(p)} onChange={(e) => setAllowed(e.target.checked ? [...allowed, p] : allowed.filter((x) => x !== p))} />{PERMISSION_LABEL[p]}</label>)}</fieldset>}
+    </>
+  );
+}
 
 const Commission = ({ bps = 0, error }: { bps?: number; error: ApiError | null }) => (
   <Field label="Comissão em %" name="commissionBps" inputMode="decimal" defaultValue={percentToInput(bps)} hint="Sobre as ordens entregues. Vale para as próximas entregas" error={error} />
 );
-const readUser = (form: HTMLFormElement) => { const values = formValues(form); return { ...values, commissionBps: readPercent(values, 'commissionBps') }; };
+const readUser = (form: HTMLFormElement) => { const values = formValues(form); return { name: values.name, email: values.email, password: values.password, ...(values.role && { role: values.role as Role, permissions: PERMISSIONS.filter((p) => values[`can-${p}`] === 'on') }), commissionBps: readPercent(values, 'commissionBps') }; };
 
 export function Team() {
   const { user } = useSession();
@@ -28,7 +39,7 @@ export function Team() {
       {!data ? <Loading error={error} retry={reload} /> : <ul className="card team">{data.map((u) => (
         <li key={u.id}>{editing === u.id ? <EditForm target={u} onClose={() => setEditing(null)} onSaved={reload} /> : <>
           <div><strong>{u.name}{u.id === user.id && ' (você)'}</strong><small>{u.email}{u.commissionBps > 0 && `, comissão de ${percentToInput(u.commissionBps)}%`}</small></div>
-          <span className={u.active ? 'status' : 'status s-canceled'}>{!u.active ? 'Sem acesso' : u.role === 'admin' ? 'Administrador' : 'Técnico'}</span>
+          <span className={u.active ? 'status' : 'status s-canceled'}>{!u.active ? 'Sem acesso' : ROLE_LABEL[u.role]}</span>
           <button className="btn" onClick={() => setEditing(u.id)} aria-label={`Editar ${u.name}`}>Editar</button></>}</li>
       ))}</ul>}
     </>
@@ -44,9 +55,9 @@ function AddForm({ onClose, onSaved }: { onClose: () => void; onSaved: () => Pro
         <Field label="Nome" name="name" required maxLength={120} autoComplete="off" error={error} />
         <Field label="E-mail" name="email" type="email" required autoComplete="off" hint="Usado para entrar no sistema" error={error} />
         <Field label="Senha inicial" name="password" type="password" required minLength={8} autoComplete="new-password" hint="A pessoa pode trocar em Ajustes" error={error} />
-        <Role id="new-role" />
         <Commission error={error} />
       </div>
+      <Access id="new-role" />
       <Alert error={error} />
       <div className="actions"><button className="btn primary" disabled={busy}>Cadastrar</button><button type="button" className="btn" onClick={onClose}>Descartar</button></div>
     </form>
@@ -58,7 +69,7 @@ function EditForm({ target, onClose, onSaved }: { target: User; onClose: () => v
   const self = target.id === user.id;
   const { busy, error, run } = useAction();
   const reset = useAction();
-  const save = (read: () => Partial<User>) => run(async () => {
+  const save = (read: () => object) => run(async () => {
     const patch = read();
     await api('PUT', `/admin/users/${target.id}`, { name: target.name, email: target.email, role: target.role, active: target.active, ...patch });
     await onSaved();
@@ -71,9 +82,9 @@ function EditForm({ target, onClose, onSaved }: { target: User; onClose: () => v
         <div className="grid">
           <Field label="Nome" name="name" required maxLength={120} defaultValue={target.name} error={error} />
           <Field label="E-mail" name="email" type="email" required defaultValue={target.email} error={error} />
-          {!self && <Role id="edit-role" value={target.role} />}
           <Commission bps={target.commissionBps} error={error} />
         </div>
+        {!self && <Access id="edit-role" role={target.role} permissions={target.permissions} />}
         <Alert error={error} />
         <div className="actions"><button className="btn primary" disabled={busy}>Salvar</button><button type="button" className="btn" onClick={onClose}>Fechar</button>
           {!self && <button type="button" className={target.active ? 'btn danger' : 'btn'} disabled={busy} onClick={() => save(() => ({ active: !target.active }))}>{target.active ? 'Tirar acesso' : 'Devolver acesso'}</button>}</div>

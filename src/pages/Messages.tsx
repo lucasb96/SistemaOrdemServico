@@ -5,6 +5,7 @@ import { api, useAction } from '../lib.ts';
 import { Alert, Area, Field } from '../ui.tsx';
 
 const HINT: Partial<Record<MessageKind, string>> = {
+  expired: 'Usado quando o orçamento passa da validade. Aqui também vale {validade}.',
   forgotten: 'Usado em Aparelhos esquecidos. Aqui também vale {dias}.',
   debt: 'Usado em A receber. Aqui também vale {valor}.',
   review: 'Usado nas ordens entregues. O link de avaliação vai no fim.',

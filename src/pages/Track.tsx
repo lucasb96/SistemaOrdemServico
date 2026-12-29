@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { useParams } from 'react-router';
 import { type PublicOrder, STAGE_LABEL, STATUS_LABEL, type Status, totalCents } from '../../shared/domain.ts';
-import { api, feeText, formatDate, formatDateTime, formValues, money, osNumber, useAction, useGet, whatsappUrl } from '../lib.ts';
+import { api, feeText, formatDate, formatDateTime, formValues, money, osNumber, today, useAction, useGet, whatsappUrl } from '../lib.ts';
 import { applyTheme } from '../theme.ts';
 import { Alert, Field, Loading, Steps, Tag } from '../ui.tsx';
 import { PixBox } from '../Qr.tsx';
@@ -38,7 +38,8 @@ export function Track() {
             <ItemList order={o} />
             {feeText(o) && <p className={o.quoteStatus === 'rejected' ? undefined : 'note'}>{feeText(o)}</p>}
             {o.paidCents > 0 && <p>Pago: {money(o.paidCents)}{o.dueCents > o.paidCents && `. Falta: ${money(o.dueCents - o.paidCents)}`}</p>}
-            {o.quoteStatus === 'sent' ? (
+            {o.quoteStatus === 'sent' && o.quoteUntil && o.quoteUntil >= today() && <p className="muted">Vale até {formatDate(o.quoteUntil)}.</p>}
+            {o.quoteStatus === 'sent' && o.quoteUntil && o.quoteUntil < today() ? <p className="note">Este orçamento venceu em {formatDate(o.quoteUntil)}. Fale com a loja para renovar.</p> : o.quoteStatus === 'sent' ? (
               <form className="stack" onSubmit={(e) => {
                 e.preventDefault();
                 const decision = (e.nativeEvent as SubmitEvent).submitter?.getAttribute('value') === 'rejected' ? 'rejected' : 'approved';

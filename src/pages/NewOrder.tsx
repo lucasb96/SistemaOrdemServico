@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
-import { type Customer, phoneKey, type Unlock } from '../../shared/domain.ts';
+import type { Agenda, Customer, Unlock } from '../../shared/domain.ts';
 import { useSession } from '../App.tsx';
-import { api, ApiError, centsToInput, formValues, readMoney, uploadPhotos, useAction, useGet } from '../lib.ts';
+import { api, ApiError, centsToInput, formatDate, formValues, readMoney, uploadPhotos, useAction, useGet } from '../lib.ts';
 import { Alert, Field, Loading, PageHead } from '../ui.tsx';
 import { ChecklistFields, readChecklist } from './Checklist.tsx';
+import { CustomerPicker } from './CustomerPicker.tsx';
 import { DeviceFields } from './DeviceFields.tsx';
 import { PendingPhotos } from './Photos.tsx';
 import { checkUnlock, UnlockFields } from './Unlock.tsx';
@@ -27,8 +28,9 @@ function OrderForm({ initial = null }: { initial?: Customer | null }) {
   const team = useGet<{ id: number; name: string }[]>('/team');
   const [photos, setPhotos] = useState<Blob[]>([]);
   const [unlock, setUnlock] = useState<Unlock | null>(null);
+  const [dueDate, setDueDate] = useState('');
   return (
-    <form className="stack" onSubmit={(e) => {
+    <form className="stack" onChange={(e) => { const field = e.target as unknown as HTMLInputElement; if (field.name === 'dueDate') setDueDate(field.value); }} onSubmit={(e) => {
       e.preventDefault();
       const values = formValues(e.currentTarget);
       const { name, phone, samePhone, dueDate, technicianId, diagnosticFeeCents: _fee, ...device } = values;
@@ -43,14 +45,12 @@ function OrderForm({ initial = null }: { initial?: Customer | null }) {
       <PageHead title="Nova ordem" subtitle="Só cliente, tipo de aparelho e defeito são obrigatórios." />
       <section className="card stack">
         <h2>Cliente</h2>
-        {customer ? (
-          <div className="picked"><div><strong>{customer.name}</strong><small>{customer.phone}</small></div>
-            <button type="button" className="btn" onClick={() => setCustomer(null)}>Trocar</button></div>
-        ) : <CustomerPicker error={error} onPick={setCustomer} />}
+        <CustomerPicker value={customer} error={error} onPick={setCustomer} />
       </section>
       <section className="card stack"><h2>Aparelho</h2><DeviceFields error={error} />
         <div className="field half"><label htmlFor="technician">Responsável pelo conserto</label>
-          <select id="technician" name="technicianId" key={team.data ? 'pronto' : 'carregando'} defaultValue={user.role === 'technician' ? user.id : ''}><option value="">Definir depois</option>{team.data?.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></div></section>
+          <select id="technician" name="technicianId" key={team.data ? 'pronto' : 'carregando'} defaultValue={user.role === 'technician' ? user.id : ''}><option value="">Definir depois</option>{team.data?.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></div>
+        {dueDate && <Workload day={dueDate} />}</section>
       <section className="card stack"><h2>Senha do aparelho</h2>
         <p className="muted">Só a equipe vê. É apagada quando a ordem é entregue ou cancelada.</p><UnlockFields value={unlock} onChange={setUnlock} /></section>
       <section className="card stack"><h2>Verificação na entrada</h2>
@@ -65,41 +65,11 @@ function OrderForm({ initial = null }: { initial?: Customer | null }) {
   );
 }
 
-function CustomerPicker({ error, onPick }: { error: Parameters<typeof Field>[0]['error']; onPick: (c: Customer) => void }) {
-  const [name, setName] = useState('');
-  const [phone, setPhone] = useState('');
-  const [owners, setOwners] = useState<Pick<Customer, 'id' | 'name' | 'phone'>[]>([]);
-  const [matches, setMatches] = useState<Customer[]>([]);
-  useEffect(() => {
-    let current = true;
-    const timer = setTimeout(async () => {
-      const found = name.trim().length < 2 ? [] : await api<Customer[]>('GET', `/customers?q=${encodeURIComponent(name.trim())}`).catch(() => []);
-      if (current) setMatches(found.slice(0, 5));
-    }, 200);
-    return () => { current = false; clearTimeout(timer); };
-  }, [name]);
-  useEffect(() => {
-    let current = true;
-    const timer = setTimeout(async () => {
-      const found = phoneKey(phone).length < 10 ? [] : await api<typeof owners>('GET', `/customers/by-phone?phone=${encodeURIComponent(phone)}`).catch(() => []);
-      if (current) setOwners(found);
-    }, 200);
-    return () => { current = false; clearTimeout(timer); };
-  }, [phone]);
-  const pick = async (id: number) => { const found = await api<{ customer: Customer }>('GET', `/customers/${id}`).catch(() => null); if (found) onPick(found.customer); };
-  return (
-    <>
-      <div className="grid">
-        <Field label="Nome" name="name" required maxLength={120} autoComplete="off" value={name} onChange={(e) => setName(e.target.value)}
-          hint="Clientes já cadastrados aparecem abaixo" error={error} errorKey="customer.name" />
-        <Field label="Telefone com DDD" name="phone" type="tel" required maxLength={30} autoComplete="off" value={phone} onChange={(e) => setPhone(e.target.value)} error={error} errorKey="customer.phone" />
-      </div>
-      {owners.length > 0 && <div className="note stack tight" role="status"><p>Este telefone já está cadastrado. É a mesma pessoa?</p>
-        <div className="actions">{owners.slice(0, 5).map((c) => <button key={c.id} type="button" className="btn" onClick={() => void pick(c.id)}>Usar o cadastro de {c.name}</button>)}</div>
-        <label className="check"><input type="checkbox" name="samePhone" />Não, é outra pessoa com o mesmo telefone</label></div>}
-      {matches.length > 0 && <ul className="matches" aria-label="Clientes encontrados">{matches.map((c) => (
-        <li key={c.id}><button type="button" onClick={() => onPick(c)}><strong>{c.name}</strong> {c.phone}</button></li>
-      ))}</ul>}
-    </>
-  );
+/** Quem já tem entrega prometida para o mesmo dia. */
+function Workload({ day }: { day: string }) {
+  const { data } = useGet<Agenda>(`/agenda?from=${day}`);
+  if (!data) return null;
+  const orders = data.orders.filter((o) => o.dueDate === day);
+  const count = Map.groupBy(orders, (o) => o.technicianName ?? 'sem responsável');
+  return <p className={orders.length ? 'note' : 'muted'} role="status">{orders.length ? `Para ${formatDate(day)} já há ${orders.length} ${orders.length === 1 ? 'ordem' : 'ordens'}: ${[...count].map(([name, list]) => `${name} ${list.length}`).join(', ')}.` : `Nenhuma ordem prometida para ${formatDate(day)}.`}</p>;
 }

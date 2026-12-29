@@ -1,15 +1,16 @@
 /** Textos do WhatsApp. O link de acompanhamento e o de avaliação são acrescentados no fim, quando existem. */
-export const MESSAGE_KINDS = ['quote', 'part', 'ready', 'forgotten', 'update', 'debt', 'review'] as const;
+export const MESSAGE_KINDS = ['quote', 'expired', 'part', 'ready', 'forgotten', 'update', 'debt', 'review'] as const;
 export type MessageKind = (typeof MESSAGE_KINDS)[number];
 export type Messages = Record<MessageKind, string>;
 
 export const MESSAGE_LABEL: Record<MessageKind, string> = {
-  quote: 'Orçamento aguardando resposta', part: 'Aguardando peça', ready: 'Pronto para retirada',
+  quote: 'Orçamento aguardando resposta', expired: 'Orçamento vencido', part: 'Aguardando peça', ready: 'Pronto para retirada',
   forgotten: 'Aparelho esquecido na loja', update: 'Outras novidades da ordem', debt: 'Cobrança de valor em aberto', review: 'Pós-venda',
 };
 const opening = 'Olá, {cliente}! Aqui é da {loja}, sobre a ordem {ordem} ({aparelho}).';
 export const DEFAULT_MESSAGES: Messages = {
   quote: `${opening} O orçamento está pronto e aguarda sua resposta.`,
+  expired: `${opening} O orçamento venceu em {validade}. Ainda quer fazer o conserto? Podemos renovar.`,
   part: `${opening} Estamos aguardando a chegada de uma peça para continuar o conserto.`,
   ready: `${opening} Seu aparelho está pronto para retirada.`,
   forgotten: `${opening} Seu aparelho está pronto há {dias} dias e continua na loja. Quando você pode vir buscar?`,
@@ -19,7 +20,7 @@ export const DEFAULT_MESSAGES: Messages = {
 };
 
 const VARIABLES = ['cliente', 'loja', 'ordem', 'aparelho'] as const;
-export const variablesOf = (kind: MessageKind): string[] => [...VARIABLES, ...(kind === 'debt' ? ['valor'] : kind === 'forgotten' ? ['dias'] : [])];
+export const variablesOf = (kind: MessageKind): string[] => [...VARIABLES, ...(kind === 'debt' ? ['valor'] : kind === 'forgotten' ? ['dias'] : kind === 'expired' ? ['validade'] : [])];
 /** Primeira palavra entre chaves que não existe neste texto, ou null. */
 export const unknownVariable = (kind: MessageKind, template: string) =>
   [...template.matchAll(/\{([^{}]*)\}/g)].find(([, name]) => !variablesOf(kind).includes(name!))?.[0] ?? null;

@@ -25,7 +25,13 @@ Ordem de serviço para assistências técnicas de celular, informática e eletr�
 - Pagamentos com sinal, devolução e estorno; fechamento de caixa por dia
 - Lista de clientes que levaram o aparelho e ainda devem
 - Leitor de código de barras na venda e na entrada de estoque
-- Venda de balcão, com pagamento dividido, baixa no estoque e entrada no caixa
+- Venda de balcão, com pagamento dividido, cliente, garantia, baixa no estoque e entrada no caixa
+- Recibo de vendas e pagamentos em bobina de 80 ou 58 mm, folha A4 ou WhatsApp
+- Troca e devolução, com crédito para outro produto ou dinheiro de volta
+- Compra e revenda de aparelhos usados, com declaração do vendedor, gastos e lucro de cada um
+- Agenda da bancada por técnico e dia
+- Validade do orçamento, com aviso e renovação
+- Lista de compras por fornecedor, com o pedido pronto para o WhatsApp
 - Entrada de estoque pelo XML da nota do fornecedor, com custo real e parcelas
 - Contagem de estoque com o leitor, mostrando as diferenças antes de ajustar
 - Contas a pagar, com repetição mensal e aviso antes do vencimento
@@ -35,8 +41,9 @@ Ordem de serviço para assistências técnicas de celular, informática e eletr�
 - Estoque de peças, com baixa quando o conserto começa e aviso de reposição
 - Garantia calculada na entrega, com nova ordem ligada à original
 - Relatórios de recebimentos, entregas, custo de peças e comissão por técnico
+- Serviços, peças e marcas que dão mais lucro, e peças paradas no estoque
 - Planilha do Excel com caixa, vendas, entregas e fechamentos do período
-- Backup automático diário, segunda cópia em outra pasta e restauração pela tela
+- Backup automático diário, segunda cópia em outra pasta, com senha, e restauração pela tela
 - Senha do aparelho, visível só para a equipe e apagada na entrega
 - Assinatura do cliente na tela, na entrada e na retirada
 - Verificação na entrada: tela, câmera, som, botões e carregamento
@@ -46,7 +53,7 @@ Ordem de serviço para assistências técnicas de celular, informática e eletr�
 - Aviso de telefone já cadastrado e junção de cadastros repetidos
 - Histórico do aparelho pelo IMEI ou número de série, com a garantia
 - Lista de aparelhos prontos há 30, 60 e 90 dias que ninguém buscou
-- Cadastro de funcionários, com acesso de administrador ou técnico
+- Cadastro de funcionários, com acesso de administrador, técnico ou atendente e permissões por pessoa
 - Registro de quem mudou preços, percentuais e ajustes
 - Cor do sistema à escolha da loja, também na página do cliente
 - Código de recuperação para o administrador que esquecer a senha
@@ -99,7 +106,7 @@ Crie a conta de administrador antes de abrir o sistema para a internet, porque a
 
 Para os clientes abrirem o link, publique o sistema atrás de um proxy com HTTPS (Caddy ou Nginx, por exemplo) que envie `X-Forwarded-Proto`, e informe o endereço em **Ajustes > Loja**.
 
-Todos os dados, inclusive as fotos, ficam na pasta `data` (no programa instalado, `%LOCALAPPDATA%\Bancada`). Enquanto está ligado, o sistema faz uma cópia por dia em `data/backups` (no programa instalado, `%LOCALAPPDATA%\Programs\Bancada\backups`) e guarda as 7 últimas. Em **Ajustes > Backup**, escolha uma pasta para a segunda cópia, como um pendrive ou a pasta do OneDrive.
+Todos os dados, inclusive as fotos, ficam na pasta `data` (no programa instalado, `%LOCALAPPDATA%\Bancada`). Enquanto está ligado, o sistema faz uma cópia por dia em `data/backups` (no programa instalado, `%LOCALAPPDATA%\Programs\Bancada\backups`) e guarda as 7 últimas. Em **Ajustes > Backup**, escolha uma pasta para a segunda cópia, como um pendrive ou a pasta do OneDrive, e proteja-a com uma senha.
 
 Para restaurar, use **Ajustes > Backup**. Os dados atuais são guardados antes da troca, e a senha de um aparelho já entregue pode continuar nas cópias antigas até elas saírem da lista. Se o sistema nem abrir, pare o servidor, guarde os arquivos `bancada.db`, `bancada.db-wal` e `bancada.db-shm` em outra pasta e copie o backup escolhido com o nome `bancada.db`.
 

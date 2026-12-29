@@ -1,11 +1,12 @@
 import { Search, Users } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router';
-import type { Customer, OrderSummary } from '../../shared/domain.ts';
+import type { Customer, OrderSummary, Sale } from '../../shared/domain.ts';
 import { useSession } from '../App.tsx';
 import { api, formValues, useAction, useGet } from '../lib.ts';
 import { Alert, Area, Empty, Field, Loading, PageHead } from '../ui.tsx';
 import { OrderTable } from './Orders.tsx';
+import { SaleRows } from './Sale.tsx';
 
 export function Customers() {
   const [term, setTerm] = useState('');
@@ -28,7 +29,7 @@ export function Customers() {
 
 export function CustomerDetail() {
   const { id } = useParams();
-  const { data, error, loading, reload } = useGet<{ customer: Customer; orders: OrderSummary[] }>(`/customers/${id}`);
+  const { data, error, loading, reload } = useGet<{ customer: Customer; orders: OrderSummary[]; sales: Sale[] }>(`/customers/${id}`);
   const action = useAction();
   if (!data || loading) return <Loading error={error} retry={reload} />;
   const c = data.customer;
@@ -52,6 +53,7 @@ export function CustomerDetail() {
       </form>
       <h2>Ordens deste cliente</h2>
       {data.orders.length ? <OrderTable orders={data.orders} /> : <p className="muted">Nenhuma ordem ainda.</p>}
+      {data.sales.length > 0 && <><h2>Compras no balcão</h2><SaleRows sales={data.sales} /></>}
     </>
   );
 }

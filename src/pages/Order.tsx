@@ -4,7 +4,7 @@ import { Link, useNavigate, useParams } from 'react-router';
 import { MANUAL_STATUSES, type ManualStatus, type OrderDetail, type Part, type Service, type Status, STATUS_LABEL, statusBlock, totalCents } from '../../shared/domain.ts';
 import type { MessageKind } from '../../shared/messages.ts';
 import { useSession } from '../App.tsx';
-import { api, centsToInput, deviceName, feeText, formatDate, formatDateTime, formValues, isLate, isLocalUrl, money, osNumber, parseMoney, readMoney, toast, today, trackingUrl, useAction, useGet } from '../lib.ts';
+import { api, centsToInput, deviceName, feeText, formatDate, isExpired, formatDateTime, formValues, isLate, isLocalUrl, money, osNumber, parseMoney, readMoney, toast, today, trackingUrl, useAction, useGet } from '../lib.ts';
 import { Alert, Area, Field, Loading, StatusBadge, Steps, Tag, WhatsApp } from '../ui.tsx';
 import { OrderChecklist } from './Checklist.tsx';
 import { DeviceFields } from './DeviceFields.tsx';
@@ -102,7 +102,7 @@ function Progress({ order, onChange }: Props) {
           void run(async () => onChange(await api('PUT', `/orders/${order.id}/technician`, { technicianId })));
         }}><option value="">Ninguém</option>
           {team.data?.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-          {team.data && order.technicianId && !team.data.some((t) => t.id === order.technicianId) && <option value={order.technicianId}>Funcionário sem acesso</option>}
+          {order.technicianId && !team.data?.some((t) => t.id === order.technicianId) && <option value={order.technicianId}>{team.data ? 'Funcionário sem acesso' : 'Carregando…'}</option>}
         </select></div>
       <Alert error={error} />
     </section>
@@ -155,9 +155,11 @@ function Quote({ order, onChange }: Props) {
     <section className="card stack">
       <h2>Orçamento</h2>
       <ItemList order={order} />
+      {order.quoteStatus === 'sent' && order.quoteUntil && <p className={isExpired(order) ? 'note' : 'muted'}>{isExpired(order) ? `Venceu em ${formatDate(order.quoteUntil)}. O cliente não consegue mais aprovar pelo link. Confira os preços e renove, ou registre a resposta aqui.` : `Vale até ${formatDate(order.quoteUntil)}.`}</p>}
       {order.quoteStatus === 'sent' && <div className="actions">
         <button className="btn primary" disabled={busy} onClick={() => act('approve')}>Cliente aprovou</button>
         <button className="btn" disabled={busy} onClick={() => act('reject')}>Cliente recusou</button>
+        {order.quoteUntil && <button className="btn" disabled={busy} onClick={() => act('renew')}>Renovar prazo</button>}
       </div>}
       {order.quoteStatus !== 'none' && order.status !== 'delivered' && order.status !== 'canceled' &&
         <div><button className="btn" disabled={busy} onClick={() => { if (confirm('Reabrir para edição? O cliente precisará aprovar de novo.')) void act('reopen'); }}>Reabrir orçamento</button></div>}

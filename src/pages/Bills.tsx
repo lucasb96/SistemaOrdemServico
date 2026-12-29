@@ -1,6 +1,6 @@
 import { CalendarClock, Plus } from 'lucide-react';
 import { useState } from 'react';
-import { type Bill, BILL_WARNING_DAYS, type BillList, EXPENSE_KINDS, EXPENSE_LABEL, money } from '../../shared/domain.ts';
+import { type Bill, BILL_WARNING_DAYS, type BillList, EXPENSE_LABEL, MANUAL_EXPENSE_KINDS, money } from '../../shared/domain.ts';
 import { api, centsToInput, daysSince, formatDate, formValues, readMoney, today, useAction, useGet } from '../lib.ts';
 import { Alert, Empty, Field, Loading, MethodSelect, PageHead } from '../ui.tsx';
 import { AdminOnly } from './Finance.tsx';
@@ -75,7 +75,7 @@ function BillForm({ bill, onClose, onChange }: { bill?: Bill; onClose: () => voi
         <Field label="Descrição" name="description" required maxLength={200} placeholder="Aluguel" defaultValue={bill?.description} error={error} />
         <Field label="Valor em reais" name="amountCents" inputMode="decimal" required placeholder="0,00" defaultValue={bill && centsToInput(bill.amountCents)} error={error} />
         <Field label="Vencimento" name="due" type="date" required defaultValue={bill?.due ?? today()} error={error} />
-        <div className="field"><label htmlFor="bill-kind">Tipo</label><select id="bill-kind" name="kind" defaultValue={bill?.kind ?? 'bills'}>{EXPENSE_KINDS.map((k) => <option key={k} value={k}>{EXPENSE_LABEL[k]}</option>)}</select></div>
+        <div className="field"><label htmlFor="bill-kind">Tipo</label><select id="bill-kind" name="kind" defaultValue={bill?.kind ?? 'bills'}>{MANUAL_EXPENSE_KINDS.map((k) => <option key={k} value={k}>{EXPENSE_LABEL[k]}</option>)}</select></div>
       </div>
       <label className="check"><input type="checkbox" name="monthly" defaultChecked={bill?.monthly} />Repetir todo mês. Ao pagar, a próxima é criada sozinha.</label>
       <Alert error={error} />

@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 import { type Dashboard as Data, type DashboardOrder, type DashboardPart, FORGOTTEN_DAYS, QUOTE_WAIT_DAYS } from '../../shared/domain.ts';
 import { useSession } from '../App.tsx';
-import { ago, deviceName, formatDate, isLate, money, today, useGet } from '../lib.ts';
+import { ago, deviceName, formatDate, isExpired, isLate, money, today, useGet } from '../lib.ts';
 import { Empty, Loading, PageHead, StatusBadge, Tag, WhatsApp } from '../ui.tsx';
 
 const count = (list: unknown[]) => (list.length === 50 ? '50+' : list.length);
@@ -14,13 +14,13 @@ export function Dashboard() {
   const groups: { key: 'late' | 'today' | 'waiting' | 'ready'; title: string; detail: (o: DashboardOrder) => string; hint?: string }[] = [
     { key: 'late', title: 'Atrasadas', detail: (o) => `Previsão era ${formatDate(o.since)}, ${ago(o.since)}` },
     { key: 'today', title: 'Para entregar hoje', detail: () => 'Previsão para hoje' },
-    { key: 'waiting', title: 'Orçamentos sem resposta', detail: (o) => `Enviado ${ago(o.since)}`, hint: `Aparecem depois de ${QUOTE_WAIT_DAYS} dias sem resposta` },
+    { key: 'waiting', title: 'Orçamentos sem resposta', detail: (o) => `Enviado ${ago(o.since)}${isExpired(o) ? `, venceu em ${formatDate(o.quoteUntil!)}` : o.quoteUntil === today() ? ', vence hoje' : ''}`, hint: `Aparecem depois de ${QUOTE_WAIT_DAYS} dias sem resposta ou quando vencem` },
     { key: 'ready', title: 'Prontas para retirada', detail: (o) => `Pronta ${ago(o.since)}` },
   ];
   const nothing = data && !data.lowParts.length && !data.parts.length && groups.every((g) => !data[g.key].length);
   return (
     <>
-      <PageHead title="Painel do dia" subtitle={new Date().toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' }).replace(/^./, (c) => c.toUpperCase())}><Link className="btn" to="/vendas">Venda de balcão</Link></PageHead>
+      <PageHead title="Painel do dia" subtitle={new Date().toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' }).replace(/^./, (c) => c.toUpperCase())}><Link className="btn" to="/agenda">Agenda</Link><Link className="btn" to="/vendas">Venda de balcão</Link></PageHead>
       {needsRecovery && <div className="note split"><p>Gere um código de recuperação. Sem ele, esquecer a senha pode deixar a loja sem acesso de administrador.</p><Link className="btn" to="/ajustes/seguranca">Gerar código</Link></div>}
       {!data ? <Loading error={error} retry={reload} /> : <>
         <div className="tiles">
@@ -43,7 +43,7 @@ export function Dashboard() {
               <ul className="team">{data.parts.map((o) => <Row key={o.id} order={o} detail={partDetail(o)} late={o.since !== null && o.since < today()} />)}</ul></section>}
             {data.lowParts.length > 0 && <section className="card stack"><div className="split"><h2>Peças para repor</h2><strong className="total">{count(data.lowParts)}</strong></div>
               <ul className="team">{data.lowParts.map((p) => <li key={p.id}><div><strong>{p.name}</strong><small>Avisar quando chegar a {p.minQuantity}</small></div><span>{p.quantity === 0 ? 'Acabou' : `Restam ${p.quantity}`}</span></li>)}</ul>
-              <div><Link className="btn" to="/estoque">Abrir estoque</Link></div></section>}
+              <div><Link className="btn" to="/compras">Abrir lista de compras</Link></div></section>}
           </div>
         )}
       </>}

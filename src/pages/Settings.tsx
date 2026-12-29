@@ -4,7 +4,7 @@ import { type BackupStatus, COMMISSION_BASE_LABEL, COMMISSION_BASES, type Networ
 import { PIX_KEY_LABEL, PIX_KEY_TYPES, pixKeyType } from '../../shared/pix.ts';
 import { Link, useParams } from 'react-router';
 import { useSession } from '../App.tsx';
-import { api, centsToInput, formatDateTime, formValues, percentToInput, readMoney, readPercent, useAction, useGet } from '../lib.ts';
+import { api, ApiError, centsToInput, formatDateTime, formValues, percentToInput, readMoney, readPercent, useAction, useGet } from '../lib.ts';
 import { program } from '../program.ts';
 import { Qr } from '../Qr.tsx';
 import { Alert, Area, Field, Loading, PageHead } from '../ui.tsx';
@@ -55,13 +55,18 @@ function useShopForm() {
 function ShopForm() {
   const { shop, busy, error, submit } = useShopForm();
   return (
-    <form className="card stack" onSubmit={submit((v) => ({ warrantyDays: Number(v.warrantyDays) }))}>
+    <form className="card stack" onSubmit={submit((v) => ({ warrantyDays: Number(v.warrantyDays), saleWarrantyDays: Number(v.saleWarrantyDays), quoteDays: Number(v.quoteDays) }))}>
       <h2>Dados da loja</h2>
       <div className="grid">
         <Field label="Nome" name="name" required maxLength={120} defaultValue={shop.name} error={error} />
         <Field label="Telefone" name="phone" type="tel" maxLength={30} defaultValue={shop.phone} error={error} />
         <Field label="Endereço" name="address" maxLength={200} defaultValue={shop.address} error={error} />
-        <Field label="Garantia em dias" name="warrantyDays" type="number" min={0} max={3650} required defaultValue={shop.warrantyDays} error={error} />
+      </div>
+      <h2>Prazos</h2>
+      <div className="grid">
+        <Field label="Garantia do conserto em dias" name="warrantyDays" type="number" min={0} max={3650} required defaultValue={shop.warrantyDays} error={error} />
+        <Field label="Garantia da venda em dias" name="saleWarrantyDays" type="number" min={0} max={3650} required defaultValue={shop.saleWarrantyDays} hint="Sugerida em cada venda de balcão" error={error} />
+        <Field label="Validade do orçamento em dias" name="quoteDays" type="number" min={0} max={365} required defaultValue={shop.quoteDays} hint="Use 0 para o orçamento não vencer" error={error} />
       </div>
       <Field label="Endereço do sistema na internet" name="publicUrl" type="url" placeholder="https://" defaultValue={shop.publicUrl} hint="Usado no link de acompanhamento enviado ao cliente" error={error} />
       <Area label="Condições impressas na ordem" name="terms" rows={5} maxLength={4000} defaultValue={shop.terms} error={error} />
@@ -122,7 +127,8 @@ function NetworkAccess() {
 }
 
 const fileLabel = (name: string) => {
-  const [, before, y, m, d, time] = /(antes-de-restaurar-)?(\d{4})-(\d{2})-(\d{2})(?:-(\d{6}))?\.db$/.exec(name) ?? [];
+  const [, before, y, m, d, time] = /(antes-de-restaurar-|ja-estava-aqui-)?(\d{4})-(\d{2})-(\d{2})(?:-(\d{6}))?\.(?:db|bancada)$/.exec(name) ?? [];
+  if (before === 'ja-estava-aqui-') return `Cópia que já estava na pasta em ${d}/${m}/${y}, ${time?.slice(0, 2)}:${time?.slice(2, 4)}`;
   return before ? `Dados de antes da restauração de ${d}/${m}/${y}, ${time?.slice(0, 2)}:${time?.slice(2, 4)}` : `Cópia de ${d}/${m}/${y}`;
 };
 
@@ -131,8 +137,12 @@ function Backup() {
   const { busy, error, run } = useAction();
   const [folder, setFolder] = useState('');
   const [chosen, setChosen] = useState('');
+  const [secret, setSecret] = useState(false);
   useEffect(() => program?.onFolder(setFolder), []);
-  const copy = (dir: string) => run(async () => { setData(await api('PUT', '/admin/backup/copy', { dir })); setFolder(''); });
+  const copy = (dir: string, password = '') => run(async () => { setData(await api('PUT', '/admin/backup/copy', { dir, password })); setFolder(''); });
+  const protect = (password: string, message: string) => run(async () => { setData(await api('PUT', '/admin/backup/password', { password })); setSecret(false); }, message);
+  /** Uma letra trocada tornaria as cópias inúteis, então a senha é digitada duas vezes. */
+  const readSecret = (values: Record<string, string>) => { if (values.password !== values.again) throw new ApiError(0, 'As duas senhas estão diferentes.', { again: 'Digite a mesma senha.' }); return values.password ?? ''; };
   if (!data) return <section className="card stack"><h2>Backup</h2>{data === null ? <p className="muted">A demonstração não faz backup.</p> : <Loading error={loadError} retry={reload} />}</section>;
   const options = ([['local', 'Neste computador', data], ['copy', 'Segunda cópia', data.copy]] as const).filter(([, , place]) => place?.files.length);
   return (
@@ -147,11 +157,17 @@ function Backup() {
       {data.copy ? <>
         <p className="wrap">{data.copy.last ? `Última: ${formatDateTime(data.copy.last)}` : 'Ainda sem cópia'}, em {data.copy.dir}</p>
         {data.copy.error && <p className="alert" role="alert">{data.copy.error}</p>}
-        <div><button className="btn" disabled={busy} onClick={() => { if (confirm('Parar de fazer a segunda cópia? Os arquivos que já estão lá continuam.')) void copy(''); }}>Parar segunda cópia</button></div>
+        <p className={data.copy.protected ? undefined : 'note'}>{data.copy.protected ? 'Protegida por senha. Quem achar o pendrive ou entrar na pasta não consegue ler os dados.' : 'Sem senha: quem pegar o pendrive ou entrar na pasta consegue ler os dados dos clientes.'}</p>
+        {secret && <form className="stack" onSubmit={(e) => { e.preventDefault(); const values = formValues(e.currentTarget); void run(async () => { readSecret(values); }).then((ok) => { if (ok) void protect(values.password!, 'Segunda cópia protegida'); }); }}>
+          <SecretFields error={error} required /><div className="actions"><button className="btn primary" disabled={busy}>Proteger cópias</button><button type="button" className="btn" onClick={() => setSecret(false)}>Descartar</button></div></form>}
+        <div className="actions">{!secret && <button className={data.copy.protected ? 'btn' : 'btn primary'} disabled={busy} onClick={() => setSecret(true)}>{data.copy.protected ? 'Trocar a senha' : 'Proteger com senha'}</button>}
+          {data.copy.protected && <button className="btn" disabled={busy} onClick={() => { if (confirm('Tirar a senha? As cópias da pasta voltam a poder ser lidas por qualquer pessoa.')) void protect('', 'Senha retirada'); }}>Tirar a senha</button>}
+          <button className="btn" disabled={busy} onClick={() => { if (confirm('Parar de fazer a segunda cópia? Os arquivos que já estão lá continuam.')) void copy(''); }}>Parar segunda cópia</button></div>
       </> : <>
-        <p className="note">Se este computador estragar, as cópias daqui se perdem junto. Escolha um pendrive ou uma pasta do OneDrive ou Google Drive. Os arquivos têm os dados dos clientes, então use um lugar só seu.</p>
-        <form className="stack" onSubmit={(e) => { e.preventDefault(); void copy(folder.trim()); }}>
+        <p className="note">Se este computador estragar, as cópias daqui se perdem junto. Escolha um pendrive ou uma pasta do OneDrive ou Google Drive. Os arquivos têm os dados dos clientes, então proteja com uma senha.</p>
+        <form className="stack" onSubmit={(e) => { e.preventDefault(); const values = formValues(e.currentTarget); void run(async () => { readSecret(values); }).then((ok) => { if (ok) void copy(folder.trim(), values.password); }); }}>
           <Field label="Pasta neste computador" name="dir" required maxLength={500} placeholder="E:\\Backup" value={folder} onChange={(e) => setFolder(e.target.value)} error={error} />
+          <SecretFields error={error} />
           <div className="actions">{program && <button type="button" className="btn" onClick={() => program?.send('escolher-pasta')}>Escolher pasta</button>}<button className="btn primary" disabled={busy || !folder.trim()}>Usar esta pasta</button></div>
         </form></>}
 
@@ -159,17 +175,26 @@ function Backup() {
       {options.length ? <form className="stack" onSubmit={(e) => {
         e.preventDefault();
         const [source, name] = chosen.split('|');
+        const { restorePassword: password } = formValues(e.currentTarget);
         if (!name || !confirm(`Trocar todos os dados pelos da ${fileLabel(name).toLowerCase()}? Os dados de agora são guardados antes, e todos precisam entrar de novo.`)) return;
-        void run(async () => { await api('POST', '/admin/backup/restore', { source, name }); location.assign('/'); });
+        void run(async () => { await api('POST', '/admin/backup/restore', { source, name, password }); location.assign('/'); });
       }}>
         <div className="field"><label htmlFor="restore">Cópia</label><select id="restore" value={chosen} required onChange={(e) => setChosen(e.target.value)}><option value="">Escolha…</option>
           {options.map(([source, label, place]) => <optgroup key={source} label={label}>{place!.files.map((f) => <option key={f} value={`${source}|${f}`}>{fileLabel(f)}</option>)}</optgroup>)}</select></div>
+        {data.copy?.locked.includes(chosen.split('|')[1] ?? '') && <div className="half"><Field label="Senha desta cópia" name="restorePassword" type="password" required autoComplete="off" hint="A senha usada quando a cópia foi feita" error={error} /></div>}
         <div><button className="btn danger" disabled={busy || !chosen}>Restaurar esta cópia</button></div>
       </form> : <p className="muted">Ainda não há cópias para restaurar.</p>}
       <Alert error={error} />
     </section>
   );
 }
+
+const SecretFields = ({ error, required }: { error: ApiError | null; required?: boolean }) => (
+  <div className="stack tight"><div className="grid">
+    <Field label={required ? 'Senha das cópias' : 'Senha das cópias (opcional)'} name="password" type="password" required={required} minLength={8} autoComplete="new-password" error={error} />
+    <Field label="Repita a senha" name="again" type="password" required={required} autoComplete="new-password" error={error} /></div>
+    <p className="muted">Anote e guarde fora deste computador. Sem ela, ninguém abre as cópias protegidas, nem nós. As cópias deste computador continuam sem senha.</p></div>
+);
 
 function Password() {
   const { busy, error, run } = useAction();

@@ -80,33 +80,65 @@ export type CheckResult = (typeof CHECK_RESULTS)[number];
 export const CHECK_RESULT_LABEL: Record<CheckResult, string> = { ok: 'Funciona', fail: 'Com defeito', untested: 'Não testado' };
 export type Checklist = Record<Check, CheckResult>;
 
-export interface Part { id: number; name: string; sku: string; quantity: number; minQuantity: number; costCents: number; priceCents: number; active: boolean }
+export interface Part { id: number; name: string; sku: string; quantity: number; minQuantity: number; costCents: number; priceCents: number; active: boolean; supplier: string }
+/** O que falta comprar: peça do estoque ou, com `orderId`, a peça anotada em uma ordem. */
+export interface ShoppingItem {
+  partId: number | null; orderId: number | null; name: string; sku: string; supplier: string; stock: number | null; suggested: number; costCents: number;
+  /** Ordens aprovadas que esperam a peça. */
+  orders: number[]; orderedAt: string | null; orderedQuantity: number;
+}
+export interface ShoppingList { items: ShoppingItem[]; suppliers: { name: string; phone: string }[] }
 export interface StockMovement { id: number; orderId: number | null; delta: number; reason: string; createdAt: string; author: string }
 export interface CashDay {
-  day: string; payments: Payment[]; sales: Sale[]; expenses: Expense[];
+  day: string; payments: Payment[]; sales: Sale[]; returns: SaleReturn[]; expenses: Expense[];
   closing: { openingCents: number; expectedCents: number; countedCents: number; note: string; createdAt: string; author: string } | null;
 }
 /** Soma do dia, já descontadas as despesas. Sem `method`, soma todas as formas. */
-export const cashTotals = (d: Pick<CashDay, 'payments' | 'sales' | 'expenses'>, method?: Method) => {
+export const cashTotals = (d: Pick<CashDay, 'payments' | 'sales' | 'returns' | 'expenses'>, method?: Method) => {
   const pick = <T extends { method: Method; voided: boolean }>(list: T[]) => list.filter((x) => !x.voided && (!method || x.method === method));
   const sold = d.sales.filter((s) => !s.voided).flatMap((s) => s.payments).filter((p) => !method || p.method === method);
-  const received = pick(d.payments).reduce((n, p) => n + signedCents(p), 0) + sold.reduce((n, p) => n + p.amountCents, 0);
+  const refunded = d.returns.filter((r) => !r.voided && (!method || r.method === method)).reduce((n, r) => n + r.amountCents, 0);
+  const received = pick(d.payments).reduce((n, p) => n + signedCents(p), 0) + sold.reduce((n, p) => n + p.amountCents, 0) - refunded;
   const spent = pick(d.expenses).reduce((n, e) => n + e.amountCents, 0);
   return { received, spent, balance: received - spent };
 };
 
-export interface SaleItem { description: string; quantity: number; unitCents: number; partId: number | null }
+export interface SaleItem { id: number; description: string; quantity: number; unitCents: number; partId: number | null; deviceId: number | null; /** Quantidade já devolvida. */ returned: number }
 export interface SalePayment { method: Method; amountCents: number }
-export interface Sale { id: number; day: string; payments: SalePayment[]; note: string; createdAt: string; voided: boolean; author: string; items: SaleItem[]; totalCents: number }
+export interface Sale {
+  id: number; day: string; payments: SalePayment[]; note: string; createdAt: string; voided: boolean; author: string; items: SaleItem[]; totalCents: number;
+  customerId: number | null; customerName: string | null; customerPhone: string | null; warrantyUntil: string | null;
+  /** Parte paga com produtos devolvidos em uma troca. */
+  creditCents: number;
+}
+/** Devolução de venda. `amountCents` é o dinheiro que voltou ao cliente; o resto do valor virou crédito na troca. */
+export interface SaleReturn {
+  id: number; saleId: number; exchangeSaleId: number | null; day: string; reason: string; method: Method | null; amountCents: number; valueCents: number;
+  createdAt: string; voided: boolean; author: string; items: { description: string; quantity: number; unitCents: number; restock: boolean }[];
+}
+export interface SaleDetail extends Sale { returns: SaleReturn[]; /** Venda devolvida na troca que gerou esta. */ exchangeOf: number | null }
+export interface SaleList { sales: Sale[]; hasMore: boolean }
+
+/** Aparelho usado comprado para revenda. */
+export interface UsedDevice {
+  id: number; deviceType: string; brand: string; model: string; serial: string; condition: string; accessories: string; day: string;
+  buyCents: number; costsCents: number; priceCents: number; sellerId: number; sellerName: string; saleId: number | null; soldCents: number | null; soldDay: string | null; canceled: boolean;
+}
+export interface UsedCost { id: number; description: string; quantity: number; amountCents: number; partId: number | null; paid: boolean; createdAt: string; author: string }
+export interface UsedDetail extends UsedDevice { costs: UsedCost[]; seller: Customer; method: Method | null; author: string }
+export const usedName = (d: { deviceType: string; brand: string; model: string; serial: string }) =>
+  `${[d.deviceType, d.brand, d.model].filter(Boolean).join(' ')}, usado, série ${d.serial}`;
 export interface Service { id: number; name: string; priceCents: number; partId: number | null; partName: string | null; active: boolean }
 
-export const EXPENSE_KINDS = ['parts', 'bills', 'salaries', 'withdrawal', 'other'] as const;
+export const EXPENSE_KINDS = ['parts', 'devices', 'bills', 'salaries', 'withdrawal', 'other'] as const;
 export type ExpenseKind = (typeof EXPENSE_KINDS)[number];
+/** A compra de usados só é lançada pela tela de Usados, junto com o aparelho. */
+export const MANUAL_EXPENSE_KINDS = ['parts', 'bills', 'salaries', 'withdrawal', 'other'] as const satisfies readonly ExpenseKind[];
 export const EXPENSE_LABEL: Record<ExpenseKind, string> = {
-  parts: 'Compra de peças', bills: 'Aluguel e contas', salaries: 'Salários e comissões', withdrawal: 'Retirada do dono', other: 'Outras despesas',
+  parts: 'Compra de peças', devices: 'Compra e conserto de usados', bills: 'Aluguel e contas', salaries: 'Salários e comissões', withdrawal: 'Retirada do dono', other: 'Outras despesas',
 };
-/** Peças entram no lucro pelo custo quando são usadas ou vendidas, e retirada do dono não é custo da loja. */
-export const countsAsCost = (kind: ExpenseKind) => kind !== 'parts' && kind !== 'withdrawal';
+/** Peças e usados entram no lucro pelo custo quando são usados ou vendidos, e retirada do dono não é custo da loja. */
+export const countsAsCost = (kind: ExpenseKind) => kind !== 'parts' && kind !== 'devices' && kind !== 'withdrawal';
 export interface Expense { id: number; day: string; kind: ExpenseKind; description: string; method: Method; amountCents: number; createdAt: string; voided: boolean; author: string }
 
 export interface Report {
@@ -117,6 +149,13 @@ export interface Report {
   cardFeesCents: number;
   sales: number; salesCents: number; salesCostCents: number; expenses: { kind: ExpenseKind; cents: number }[];
 }
+/** O que mais rendeu no período e o que está parado no estoque. */
+export interface ProfitRow { name: string; quantity: number; billedCents: number; costCents: number }
+export interface ProfitReport {
+  services: ProfitRow[]; products: ProfitRow[]; brands: ProfitRow[];
+  idle: { id: number; name: string; quantity: number; costCents: number; lastOut: string | null }[];
+}
+export const IDLE_DAYS = 90;
 /** Contas do relatório, iguais na tela e na planilha. */
 export function reportTotals(r: Report) {
   const expense = (kind: ExpenseKind) => r.expenses.find((x) => x.kind === kind)?.cents ?? 0;
@@ -157,7 +196,10 @@ export interface DeviceVisit { id: number; status: Status; deviceType: string; b
 
 export type BackupSource = 'local' | 'copy';
 export interface BackupPlace { dir: string; last: string | null; error: string; files: string[] }
-export interface BackupStatus extends BackupPlace { copy: BackupPlace | null }
+export interface BackupStatus extends BackupPlace {
+  /** `locked`: arquivos que só abrem com uma senha que este computador não guarda. */
+  copy: (BackupPlace & { protected: boolean; locked: string[] }) | null;
+}
 
 /** Senha para testar o aparelho: texto ou PIN, ou desenho com os pontos de 1 a 9 na ordem. */
 export interface Unlock { kind: 'text' | 'pattern'; value: string }
@@ -168,11 +210,26 @@ export const STAGE_LABEL: Record<PhotoStage, string> = { in: 'Entrada', out: 'Sa
 export const MAX_PHOTOS = 10;
 export interface Photo { id: number; stage: PhotoStage; createdAt: string }
 
-export interface User { id: number; name: string; email: string; role: 'admin' | 'technician'; active: boolean; commissionBps: number }
+export const ROLES = ['admin', 'technician', 'attendant'] as const;
+export type Role = (typeof ROLES)[number];
+export const ROLE_LABEL: Record<Role, string> = { admin: 'Administrador', technician: 'Técnico', attendant: 'Atendente' };
+/** O que cada pessoa pode além do atendimento. Administradores podem tudo. */
+export const PERMISSIONS = ['refund', 'discount', 'prices', 'stock', 'used', 'cash'] as const;
+export type Permission = (typeof PERMISSIONS)[number];
+export const PERMISSION_LABEL: Record<Permission, string> = {
+  refund: 'Devolver dinheiro, estornar e cancelar vendas', discount: 'Vender abaixo do preço cadastrado', prices: 'Mudar preços, custos e serviços prontos',
+  stock: 'Dar entrada, contar e ajustar o estoque', used: 'Comprar aparelhos usados', cash: 'Ver e fechar o caixa, com as despesas',
+};
+/** Sugestão ao cadastrar. O administrador muda como quiser. */
+export const DEFAULT_PERMISSIONS: Record<Role, readonly Permission[]> = { admin: [], technician: ['stock'], attendant: ['discount'] };
+export interface User { id: number; name: string; email: string; role: Role; active: boolean; commissionBps: number; permissions: Permission[] }
+export const can = (user: Pick<User, 'role' | 'permissions'>, permission: Permission) => user.role === 'admin' || user.permissions.includes(permission);
 export interface Shop {
   name: string; phone: string; address: string; warrantyDays: number; terms: string; publicUrl: string;
   pixKey: string; pixCity: string; diagnosticFeeCents: number;
   messages: Messages; reviewUrl: string; commissionBase: CommissionBase; debitFeeBps: number; creditFeeBps: number; themeColor: string;
+  /** Validade do orçamento e garantia da venda de balcão. Zero desliga. */
+  quoteDays: number; saleWarrantyDays: number;
 }
 /** Acesso por outros aparelhos na rede da loja. `fixed`: definido fora do sistema, pela variável HOST. */
 export interface NetworkStatus { enabled: boolean; url: string | null; fixed: boolean }
@@ -182,8 +239,11 @@ export interface OrderEvent { id: number; message: string; public: boolean; auth
 
 export interface OrderSummary {
   id: number; status: Status; deviceType: string; brand: string; model: string;
-  customerName: string; customerPhone: string; dueDate: string | null; createdAt: string; totalCents: number; technicianName: string | null;
+  customerName: string; customerPhone: string; dueDate: string | null; createdAt: string; totalCents: number; technicianName: string | null; technicianId: number | null;
+  /** Último dia em que o cliente pode aprovar pelo link. */
+  quoteUntil: string | null;
 }
+export interface Agenda { from: string; to: string; team: { id: number; name: string }[]; orders: OrderSummary[] }
 export interface OrderList { orders: OrderSummary[]; hasMore: boolean; counts: Partial<Record<Status, number>> }
 
 /** `since` é a data que põe a ordem no grupo: previsão, envio do orçamento ou quando ficou pronta. */
@@ -204,7 +264,7 @@ export interface ForgottenOrder extends DashboardOrder { notices: number; lastNo
 export interface OrderDetail extends Omit<OrderSummary, 'customerName' | 'customerPhone' | 'totalCents' | 'technicianName'> {
   token: string; serial: string; accessories: string; condition: string; reportedIssue: string; diagnosis: string;
   quoteStatus: QuoteStatus; quoteVersion: number; deliveredAt: string | null;
-  technicianId: number | null; warrantyOf: number | null; warrantyUntil: string | null; warrantyOrders: number[]; payments: Payment[];
+  warrantyOf: number | null; warrantyUntil: string | null; warrantyOrders: number[]; payments: Payment[];
   diagnosticFeeCents: number; checklist: Checklist | null;
   unlock: Unlock | null; signatures: Signature[]; partWait: PartWait | null;
   customer: Customer; items: Item[]; events: OrderEvent[]; photos: Photo[];
@@ -214,7 +274,7 @@ export interface PublicOrder {
   id: number; status: Status; device: string; reportedIssue: string; diagnosis: string; firstName: string;
   dueDate: string | null; createdAt: string; quoteStatus: QuoteStatus; quoteVersion: number; items: Omit<Item, 'partId'>[];
   dueCents: number; paidCents: number; warrantyUntil: string | null;
-  diagnosticFeeCents: number; checklist: Checklist | null; pix: string | null;
+  diagnosticFeeCents: number; checklist: Checklist | null; pix: string | null; quoteUntil: string | null;
   photos: Photo[];
   events: Pick<OrderEvent, 'id' | 'message' | 'createdAt'>[];
   shop: Pick<Shop, 'name' | 'phone' | 'address' | 'themeColor'>;

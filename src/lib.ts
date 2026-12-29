@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { fillMessage, type MessageKind } from '../shared/messages.ts';
-import { money, type PhotoStage, type QuoteStatus, type Shop, type Status } from '../shared/domain.ts';
+import { dueCents, METHOD_LABEL, money, type OrderDetail, type Payment, type PhotoStage, type QuoteStatus, type Sale, type Shop, signedCents, type Status, totalCents } from '../shared/domain.ts';
 
 export class ApiError extends Error {
   status: number;
@@ -167,17 +167,30 @@ export function feeText(o: { diagnosticFeeCents: number; quoteStatus: QuoteStatu
 }
 export function whatsappUrl(phone: string, message: string) {
   const digits = phone.replace(/\D/g, '');
+  // Sem telefone, o próprio WhatsApp pergunta para quem enviar.
+  if (!digits) return `https://wa.me/?text=${encodeURIComponent(message)}`;
   return `https://wa.me/${digits.length <= 11 ? `55${digits}` : digits}?text=${encodeURIComponent(message)}`;
 }
 export const trackingUrl = (shop: Shop, token: string) => `${shop.publicUrl || location.origin}/acompanhar/${token}`;
-export const KIND_OF: Partial<Record<Status, MessageKind>> = { awaiting_approval: 'quote', waiting_part: 'part', ready: 'ready' };
+const KIND_OF: Partial<Record<Status, MessageKind>> = { awaiting_approval: 'quote', waiting_part: 'part', ready: 'ready' };
+export const isExpired = (o: { status: Status; quoteUntil?: string | null }) => o.status === 'awaiting_approval' && !!o.quoteUntil && o.quoteUntil < today();
+export const kindOf = (o: { status: Status; quoteUntil?: string | null }): MessageKind => (isExpired(o) ? 'expired' : KIND_OF[o.status] ?? 'update');
 /** Mensagem pronta para o WhatsApp, com os textos de Ajustes. O link só vai junto quando o cliente consegue abri-lo. */
-export function orderMessage(shop: Shop, o: { id: number; token: string; status: Status; customerName: string; deviceType: string; brand: string; model: string }, kind: MessageKind = KIND_OF[o.status] ?? 'update', cents = 0, days = 0) {
-  const text = fillMessage(shop.messages[kind], { cliente: o.customerName.split(/\s+/)[0]!, loja: shop.name, ordem: osNumber(o.id), aparelho: deviceName(o), valor: money(cents), dias: String(days) });
+export function orderMessage(shop: Shop, o: { id: number; token: string; status: Status; customerName: string; deviceType: string; brand: string; model: string; quoteUntil?: string | null }, kind: MessageKind = kindOf(o), cents = 0, days = 0) {
+  const until = o.quoteUntil ? formatDate(o.quoteUntil) : '';
+  const text = fillMessage(shop.messages[kind], { cliente: o.customerName.split(/\s+/)[0]!, loja: shop.name, ordem: osNumber(o.id), aparelho: deviceName(o), valor: money(cents), dias: String(days), validade: until }) + (kind === 'quote' && until ? ` Ele vale até ${until}.` : '');
   if (kind === 'review') return shop.reviewUrl ? `${text} ${shop.reviewUrl}` : text;
   const url = trackingUrl(shop, o.token);
   if (isLocalUrl(url)) return text;
   const label = kind === 'quote' ? 'Veja e responda aqui' : kind === 'ready' || kind === 'forgotten' ? 'Detalhes' : kind === 'debt' ? (shop.pixKey ? 'Detalhes e Pix' : 'Detalhes') : 'Acompanhe por aqui';
   return `${text} ${label}: ${url}`;
+}
+/** Recibos em texto, para o WhatsApp. */
+export const saleText = (shop: Shop, s: Sale) => [`*${shop.name}*`, `Venda ${osNumber(s.id)}, ${formatDate(s.day)}`, '', ...s.items.map((i) => `${i.quantity} × ${i.description}: ${money(i.quantity * i.unitCents)}`), `*Total: ${money(s.totalCents)}*`,
+  ...(s.creditCents ? [`Crédito da troca: ${money(s.creditCents)}`] : []), ...s.payments.map((p) => `${METHOD_LABEL[p.method]}: ${money(p.amountCents)}`), ...(s.warrantyUntil ? ['', `Garantia até ${formatDate(s.warrantyUntil)}.`] : []), '', 'Este recibo não é documento fiscal.'].join('\n');
+export function paymentText(shop: Shop, o: OrderDetail, p: Payment) {
+  const missing = dueCents(o, totalCents(o.items)) - o.payments.reduce((n, x) => n + signedCents(x), 0);
+  return [`*${shop.name}*`, `${p.kind === 'refund' ? 'Devolução' : 'Pagamento'} da ordem ${osNumber(o.id)}, ${formatDate(p.day)}`, deviceName(o), '', `*${money(p.amountCents)}* em ${METHOD_LABEL[p.method]}`,
+    ...(missing > 0 ? [`Falta: ${money(missing)}`] : []), '', 'Este recibo não é documento fiscal.'].join('\n');
 }
 export const formValues = (form: HTMLFormElement) => Object.fromEntries(new FormData(form)) as Record<string, string>;

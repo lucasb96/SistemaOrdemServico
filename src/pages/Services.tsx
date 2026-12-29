@@ -1,6 +1,7 @@
 import { Plus, Wrench } from 'lucide-react';
 import { useState } from 'react';
 import { money, type Part, type Service } from '../../shared/domain.ts';
+import { useSession } from '../App.tsx';
 import { api, centsToInput, formValues, readMoney, useAction, useGet } from '../lib.ts';
 import { Alert, Empty, Field, Loading, PageHead } from '../ui.tsx';
 
@@ -8,16 +9,17 @@ export function Services() {
   const { data, error, reload } = useGet<Service[]>('/services');
   const parts = useGet<Part[]>('/parts');
   const [open, setOpen] = useState<number | 'new' | null>(null);
+  const { can } = useSession();
   const saved = async () => { await reload(); setOpen(null); };
   return (
     <>
-      <PageHead title="Serviços" subtitle="Serviços com preço pronto, para montar o orçamento mais rápido.">{open !== 'new' && <button className="btn primary" onClick={() => setOpen('new')}><Plus aria-hidden />Cadastrar serviço</button>}</PageHead>
+      <PageHead title="Serviços" subtitle="Serviços com preço pronto, para montar o orçamento mais rápido.">{open !== 'new' && can('prices') && <button className="btn primary" onClick={() => setOpen('new')}><Plus aria-hidden />Cadastrar serviço</button>}</PageHead>
       {open === 'new' && <section className="card"><ServiceForm parts={parts.data ?? []} onClose={() => setOpen(null)} onSaved={saved} /></section>}
       {!data ? <Loading error={error} retry={reload} /> : data.length ? <ul className="card team">{data.map((s) => (
         <li key={s.id}>{open === s.id ? <ServiceForm service={s} parts={parts.data ?? []} onClose={() => setOpen(null)} onSaved={saved} /> : <>
           <div><strong>{s.name}</strong><small>{s.partName ? `Inclui a peça ${s.partName}` : 'Sem peça'}</small></div>
           {!s.active && <span className="status">Fora de uso</span>}<strong>{money(s.priceCents)}</strong>
-          <button className="btn" onClick={() => setOpen(s.id)} aria-label={`Editar ${s.name}`}>Editar</button></>}</li>
+          {can('prices') && <button className="btn" onClick={() => setOpen(s.id)} aria-label={`Editar ${s.name}`}>Editar</button>}</>}</li>
       ))}</ul> : open !== 'new' && <Empty icon={<Wrench />}><p>Cadastre o que você mais faz, como “Troca de tela iPhone 13”.</p></Empty>}
     </>
   );

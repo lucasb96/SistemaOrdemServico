@@ -165,6 +165,53 @@ CREATE INDEX notices_order ON notices(order_id);
 CREATE TABLE audit (
   id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), area TEXT NOT NULL, message TEXT NOT NULL, created_at TEXT NOT NULL
 );
+`, `
+ALTER TABLE shop ADD COLUMN quote_days INTEGER NOT NULL DEFAULT 7;
+ALTER TABLE shop ADD COLUMN sale_warranty_days INTEGER NOT NULL DEFAULT 90;
+ALTER TABLE shop ADD COLUMN backup_salt TEXT NOT NULL DEFAULT '';
+ALTER TABLE shop ADD COLUMN backup_key TEXT NOT NULL DEFAULT '';
+ALTER TABLE orders ADD COLUMN quote_until TEXT;
+ALTER TABLE orders ADD COLUMN part_ordered_at TEXT;
+-- A coluna antiga só aceitava dois tipos de acesso.
+ALTER TABLE users ADD COLUMN access TEXT NOT NULL DEFAULT 'technician' CHECK (access IN ('admin','technician','attendant'));
+UPDATE users SET access = role;
+ALTER TABLE users DROP COLUMN role;
+ALTER TABLE users RENAME COLUMN access TO role;
+ALTER TABLE users ADD COLUMN permissions TEXT NOT NULL DEFAULT '[]';
+UPDATE users SET permissions = '["refund","discount","prices","stock"]' WHERE role = 'technician';
+ALTER TABLE parts ADD COLUMN supplier TEXT NOT NULL DEFAULT '';
+ALTER TABLE parts ADD COLUMN ordered_quantity INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE parts ADD COLUMN ordered_at TEXT;
+CREATE TABLE suppliers (name TEXT PRIMARY KEY COLLATE NOCASE, phone TEXT NOT NULL);
+CREATE TABLE used_devices (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL REFERENCES users(id), seller_id INTEGER NOT NULL REFERENCES customers(id),
+  device_type TEXT NOT NULL, brand TEXT NOT NULL, model TEXT NOT NULL, serial TEXT NOT NULL, condition TEXT NOT NULL, accessories TEXT NOT NULL,
+  buy_cents INTEGER NOT NULL CHECK (buy_cents >= 0), price_cents INTEGER NOT NULL, day TEXT NOT NULL, expense_id INTEGER REFERENCES expenses(id),
+  sale_id INTEGER REFERENCES sales(id), created_at TEXT NOT NULL, canceled_at TEXT
+);
+CREATE TABLE used_costs (
+  id INTEGER PRIMARY KEY, device_id INTEGER NOT NULL REFERENCES used_devices(id), user_id INTEGER NOT NULL REFERENCES users(id),
+  part_id INTEGER REFERENCES parts(id), description TEXT NOT NULL, quantity INTEGER NOT NULL CHECK (quantity > 0), amount_cents INTEGER NOT NULL,
+  expense_id INTEGER REFERENCES expenses(id), created_at TEXT NOT NULL
+);
+CREATE INDEX used_costs_device ON used_costs(device_id);
+ALTER TABLE sales ADD COLUMN customer_id INTEGER REFERENCES customers(id);
+ALTER TABLE sales ADD COLUMN warranty_until TEXT;
+ALTER TABLE sales ADD COLUMN credit_cents INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX sales_customer ON sales(customer_id);
+ALTER TABLE sale_items ADD COLUMN device_id INTEGER REFERENCES used_devices(id);
+CREATE TABLE sale_returns (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, sale_id INTEGER NOT NULL REFERENCES sales(id), user_id INTEGER NOT NULL REFERENCES users(id),
+  exchange_sale_id INTEGER REFERENCES sales(id), reason TEXT NOT NULL, method TEXT, amount_cents INTEGER NOT NULL, fee_cents INTEGER NOT NULL DEFAULT 0,
+  day TEXT NOT NULL, created_at TEXT NOT NULL, voided_at TEXT
+);
+CREATE INDEX sale_returns_sale ON sale_returns(sale_id);
+CREATE INDEX sale_returns_day ON sale_returns(day);
+CREATE TABLE sale_return_items (
+  return_id INTEGER NOT NULL REFERENCES sale_returns(id), sale_item_id INTEGER NOT NULL REFERENCES sale_items(id),
+  quantity INTEGER NOT NULL CHECK (quantity > 0), restock INTEGER NOT NULL, PRIMARY KEY (return_id, sale_item_id)
+);
+CREATE INDEX sale_return_items_item ON sale_return_items(sale_item_id);
 `];
 export const SCHEMA_VERSION = MIGRATIONS.length;
 

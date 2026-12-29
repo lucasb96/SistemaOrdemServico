@@ -2,7 +2,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { Hono } from 'hono';
 import { z } from 'zod';
-import { type Bill, EXPENSE_KINDS, EXPENSE_LABEL, METHODS, money, type User } from '../shared/domain.ts';
+import { type Bill, EXPENSE_LABEL, MANUAL_EXPENSE_KINDS, METHODS, money, type User } from '../shared/domain.ts';
 import type { Audit } from './audit.ts';
 import { transaction } from './db.ts';
 import { body, cents, fail, idParam, localDay, now, queries, required } from './http.ts';
@@ -26,7 +26,7 @@ export const openBills = (db: DatabaseSync) => queries(db).all<Bill>(`${BILL} AN
 
 export function registerBillRoutes(api: Hono<{ Variables: { user: User } }>, db: DatabaseSync, audit: Audit) {
   const { all, get, run } = queries(db);
-  const schema = z.object({ kind: z.enum(EXPENSE_KINDS), description: required(200), amountCents, due: z.iso.date('Data inválida.'), monthly: z.boolean() });
+  const schema = z.object({ kind: z.enum(MANUAL_EXPENSE_KINDS), description: required(200), amountCents, due: z.iso.date('Data inválida.'), monthly: z.boolean() });
   const open = (id: number) => {
     const bill = get<Bill>(`${BILL} AND b.id = ?`, id) ?? fail(404, 'Conta não encontrada.');
     return bill.paidDay ? fail(409, 'Esta conta já foi paga. Para desfazer, cancele a despesa no Caixa.') : bill;

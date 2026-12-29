@@ -2,6 +2,7 @@ import { Boxes, ClipboardCheck, FileUp, Plus, ScanBarcode, Search, Trash2 } from
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { money, type Part, type StockMovement } from '../../shared/domain.ts';
+import { useSession } from '../App.tsx';
 import { api, ApiError, centsToInput, formatDateTime, formValues, osNumber, readMoney, useAction, useGet } from '../lib.ts';
 import { Alert, Empty, Field, Loading, PageHead } from '../ui.tsx';
 import { CodeField, findByCode } from './Scan.tsx';
@@ -14,11 +15,12 @@ export function Stock() {
   const [onlyLow, setOnlyLow] = useState(false);
   const [open, setOpen] = useState<number | 'new' | 'entry' | null>(null);
   const [newCode, setNewCode] = useState('');
+  const { can } = useSession();
   const low = data?.filter(isLow).length ?? 0;
   const shown = data?.filter((p) => (!onlyLow || isLow(p)) && `${p.name} ${p.sku}`.toLowerCase().includes(term.trim().toLowerCase()));
   return (
     <>
-      <PageHead title="Peças e produtos">{open !== 'new' && open !== 'entry' && <><Link className="btn" to="/estoque/contagem"><ClipboardCheck aria-hidden />Contar</Link><Link className="btn" to="/estoque/nota"><FileUp aria-hidden />Importar nota</Link><button className="btn" onClick={() => setOpen('entry')}><ScanBarcode aria-hidden />Dar entrada</button><button className="btn primary" onClick={() => { setNewCode(''); setOpen('new'); }}><Plus aria-hidden />Cadastrar peça</button></>}</PageHead>
+      <PageHead title="Peças e produtos">{open !== 'new' && open !== 'entry' && can('stock') && <><Link className="btn" to="/estoque/contagem"><ClipboardCheck aria-hidden />Contar</Link>{can('prices') && <Link className="btn" to="/estoque/nota"><FileUp aria-hidden />Importar nota</Link>}<button className="btn" onClick={() => setOpen('entry')}><ScanBarcode aria-hidden />Dar entrada</button><button className="btn primary" onClick={() => { setNewCode(''); setOpen('new'); }}><Plus aria-hidden />Cadastrar peça</button></>}</PageHead>
       {open === 'entry' && <Entry parts={data} onClose={() => setOpen(null)} onSaved={reload} onUnknown={(code) => { setNewCode(code); setOpen('new'); }} />}
       {open === 'new' && <PartForm code={newCode} onClose={() => setOpen(null)} onSaved={async () => { await reload(); setOpen(null); }} />}
       <div className="search"><Search aria-hidden /><input type="search" aria-label="Buscar peças" placeholder="Nome ou código" value={term} onChange={(e) => setTerm(e.target.value)}
@@ -26,7 +28,7 @@ export function Stock() {
       {low > 0 && <div className="filters"><button aria-pressed={onlyLow} onClick={() => setOnlyLow(!onlyLow)}>Precisa repor <b>{low}</b></button></div>}
       {!shown ? <Loading error={error} retry={reload} /> : shown.length ? <ul className="card team">{shown.map((p) => (
         <li key={p.id}>{open === p.id ? <PartDetail part={p} onClose={() => setOpen(null)} onSaved={reload} /> : <>
-          <div><strong>{p.name}</strong><small>{[p.sku, `venda ${money(p.priceCents)}`, `custo ${money(p.costCents)}`].filter(Boolean).join(', ')}</small></div>
+          <div><strong>{p.name}</strong><small>{[p.sku, p.supplier, `venda ${money(p.priceCents)}`, `custo ${money(p.costCents)}`].filter(Boolean).join(', ')}</small></div>
           {!p.active ? <span className="status">Fora de uso</span> : isLow(p) && <span className="status s-awaiting_approval">Repor</span>}
           <strong className="total" aria-label={`${p.quantity} em estoque`}>{p.quantity}</strong>
           <button className="btn" onClick={() => setOpen(p.id)} aria-label={`Abrir ${p.name}`}>Abrir</button></>}</li>
@@ -74,9 +76,11 @@ function Entry({ parts, onClose, onSaved, onUnknown }: { parts: Part[] | undefin
 }
 
 function PartForm({ part, code, onClose, onSaved }: { part?: Part; code?: string; onClose: () => void; onSaved: () => Promise<void> }) {
+  const { can } = useSession();
+  const editable = can('stock') || can('prices');
   const { busy, error, run } = useAction();
   const save = (values: Record<string, string>, active: boolean) => run(async () => {
-    const body = { name: values.name, sku: values.sku, minQuantity: Number(values.minQuantity), costCents: readMoney(values, 'costCents'), priceCents: readMoney(values, 'priceCents'), active };
+    const body = { name: values.name, sku: values.sku, minQuantity: Number(values.minQuantity), costCents: readMoney(values, 'costCents'), priceCents: readMoney(values, 'priceCents'), supplier: values.supplier, active };
     await (part ? api('PUT', `/parts/${part.id}`, body) : api('POST', '/parts', { ...body, quantity: Number(values.quantity) }));
     await onSaved();
   }, 'Peça salva');
@@ -89,12 +93,13 @@ function PartForm({ part, code, onClose, onSaved }: { part?: Part; code?: string
           onKeyDown={(e) => { if (e.key === 'Enter') e.preventDefault(); }} />
         {!part && <Field label="Quantidade atual" name="quantity" type="number" min={0} required defaultValue={0} error={error} />}
         <Field label="Avisar quando chegar a" name="minQuantity" type="number" min={0} required defaultValue={part?.minQuantity ?? 1} error={error} />
-        <Field label="Custo em reais" name="costCents" inputMode="decimal" required defaultValue={centsToInput(part?.costCents ?? 0)} error={error} />
-        <Field label="Preço de venda em reais" name="priceCents" inputMode="decimal" required defaultValue={centsToInput(part?.priceCents ?? 0)} error={error} />
+        <Field label="Fornecedor" name="supplier" maxLength={200} defaultValue={part?.supplier} hint="Separa a lista de compras" error={error} />
+        <Field label="Custo em reais" name="costCents" inputMode="decimal" required readOnly={!can('prices')} defaultValue={centsToInput(part?.costCents ?? 0)} error={error} />
+        <Field label="Preço de venda em reais" name="priceCents" inputMode="decimal" required readOnly={!can('prices')} defaultValue={centsToInput(part?.priceCents ?? 0)} error={error} />
       </div>
       <Alert error={error} />
-      <div className="actions"><button className="btn primary" disabled={busy}>Salvar</button><button type="button" className="btn" onClick={onClose}>Fechar</button>
-        {part && <button type="button" className="btn" disabled={busy} onClick={(e) => save(formValues(e.currentTarget.form!), !part.active)}>{part.active ? 'Tirar de uso' : 'Voltar a usar'}</button>}</div>
+      <div className="actions">{editable && <button className="btn primary" disabled={busy}>Salvar</button>}<button type="button" className="btn" onClick={onClose}>Fechar</button>
+        {part && editable && <button type="button" className="btn" disabled={busy} onClick={(e) => save(formValues(e.currentTarget.form!), !part.active)}>{part.active ? 'Tirar de uso' : 'Voltar a usar'}</button>}</div>
     </form>
   );
 }
@@ -102,11 +107,12 @@ function PartForm({ part, code, onClose, onSaved }: { part?: Part; code?: string
 function PartDetail({ part, onClose, onSaved }: { part: Part; onClose: () => void; onSaved: () => Promise<void> }) {
   const history = useGet<StockMovement[]>(`/parts/${part.id}/movements`);
   const { busy, error, run } = useAction();
+  const { can } = useSession();
   return (
     <div className="stack edit">
       <PartForm part={part} onClose={onClose} onSaved={onSaved} />
-      <h3>Movimentar estoque: {part.quantity} em mãos</h3>
-      <form className="stack" onSubmit={(e) => {
+      <h3>{can('stock') ? 'Movimentar estoque: ' : ''}{part.quantity} em mãos</h3>
+      {can('stock') && <form className="stack" onSubmit={(e) => {
         e.preventDefault();
         const form = e.currentTarget;
         const values = formValues(form);
@@ -125,7 +131,7 @@ function PartDetail({ part, onClose, onSaved }: { part: Part; onClose: () => voi
         </div>
         <div className="actions"><button className="btn" value="in" disabled={busy}>Dar entrada</button><button className="btn" value="out" disabled={busy}>Dar saída</button></div>
         <Alert error={error} />
-      </form>
+      </form>}
       {!history.data ? <Loading error={history.error} retry={history.reload} /> : history.data.length > 0 && <ol className="events">{history.data.map((m) => (
         <li key={m.id}><p><strong>{m.delta > 0 ? `+${m.delta}` : m.delta}</strong> {m.reason} {m.orderId && <Link to={`/ordens/${m.orderId}`}>{osNumber(m.orderId)}</Link>}</p><small>{formatDateTime(m.createdAt)}, {m.author}</small></li>
       ))}</ol>}

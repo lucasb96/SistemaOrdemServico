@@ -3,15 +3,19 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { Hono } from 'hono';
 import { z } from 'zod';
 import {
-  BILL_WARNING_DAYS, cardFee, type CashDay, cashTotals, type Dashboard, type DashboardOrder, type DashboardPart, type OpenBalance, dueCents, type Item, METHOD_LABEL, METHODS, money, type OrderDetail, type Part, type Payment, QUOTE_WAIT_DAYS, type QuoteStatus,
+  BILL_WARNING_DAYS, can, cardFee, type CashDay, cashTotals, type Dashboard, type DashboardOrder, type DashboardPart, type OpenBalance, dueCents, type Item, METHOD_LABEL, METHODS, money, type OrderDetail, type Part, type Payment, QUOTE_WAIT_DAYS, type QuoteStatus,
   type Report, type Shop, signedCents, type Status, type StockMovement, totalCents, type User,
 } from '../shared/domain.ts';
+import { requires } from './access.ts';
 import { type Audit, describeChanges } from './audit.ts';
 import { openBills } from './bills.ts';
+import type { Customers } from './customers.ts';
 import { transaction } from './db.ts';
 import { forgottenOrders } from './followup.ts';
 import { checkCode } from './inventory.ts';
-import { expensesOf, isDayClosed, registerExpenseRoutes, registerSalesRoutes, salesOf, yesNo } from './sales.ts';
+import { expensesOf, isDayClosed, readReturns, registerExpenseRoutes, registerSalesRoutes, salesOf, yesNo } from './sales.ts';
+import { profitReport } from './profit.ts';
+import { moveStock, receiveStock } from './stock.ts';
 import { addDays, body, cents, dayStart, fail, idParam, localDay, now, queries, required, text } from './http.ts';
 
 type Env = { Variables: { user: User } };
@@ -23,12 +27,13 @@ interface Deps {
   summary: string;
   audit: Audit;
   shop: () => Shop;
+  customers: Customers;
   addEvent: (orderId: number, userId: number | null, message: string, isPublic: boolean) => void;
 }
 
 const PAYMENT = `SELECT p.id, p.order_id orderId, p.kind, p.method, p.amount_cents amountCents, p.day, p.created_at createdAt,
   p.voided_at IS NOT NULL voided, u.name author FROM payments p JOIN users u ON u.id = p.user_id`;
-const PART = `SELECT id, name, sku, quantity, min_quantity minQuantity, cost_cents costCents, price_cents priceCents, active FROM parts`;
+const PART = `SELECT id, name, sku, quantity, min_quantity minQuantity, cost_cents costCents, price_cents priceCents, active, supplier FROM parts`;
 const br = (d: string) => d.split('-').reverse().join('/');
 const day = z.iso.date('Data inválida.');
 export const periodSchema = z.object({ from: day, to: day }).refine((v) => v.from <= v.to, 'A data inicial deve vir antes da final.');
@@ -76,10 +81,10 @@ export function openBalances(db: DatabaseSync): OpenBalance[] {
     .filter((o) => o.balanceCents !== 0);
 }
 
-export function registerStaffRoutes(api: Hono<Env>, db: DatabaseSync, { orderRow, orderDetail, itemsOf, summary, addEvent, audit, shop }: Deps) {
+export function registerStaffRoutes(api: Hono<Env>, db: DatabaseSync, { orderRow, orderDetail, itemsOf, summary, addEvent, audit, shop, customers }: Deps) {
   const { all, get, run } = queries(db);
   const isClosed = (d: string) => isDayClosed(db, d);
-  registerSalesRoutes(api, db, audit, shop);
+  registerSalesRoutes(api, db, { audit, shop, customers });
 
   // ---------- Painel do dia ----------
   api.get('/dashboard', (c) => {
@@ -97,7 +102,8 @@ export function registerStaffRoutes(api: Hono<Env>, db: DatabaseSync, { orderRow
       parts: orders<DashboardPart>('o.part_description partDescription, o.part_supplier partSupplier, o.part_eta', "o.status = 'waiting_part'"),
       late: orders('o.due_date', `${working} AND o.due_date < ?`, today),
       today: orders('o.due_date', `${working} AND o.due_date = ?`, today),
-      waiting: orders('COALESCE(o.quote_sent_at, o.created_at)', "o.status = 'awaiting_approval' AND COALESCE(o.quote_sent_at, o.created_at) < ?", dayStart(addDays(today, 1 - QUOTE_WAIT_DAYS))),
+      // Também entram os que vencem hoje ou já venceram, mesmo enviados há pouco.
+      waiting: orders('COALESCE(o.quote_sent_at, o.created_at)', "o.status = 'awaiting_approval' AND (COALESCE(o.quote_sent_at, o.created_at) < ? OR o.quote_until <= ?)", dayStart(addDays(today, 1 - QUOTE_WAIT_DAYS)), today),
       ready: orders('COALESCE(o.ready_at, o.created_at)', "o.status = 'ready'"),
       lowParts: all('SELECT id, name, quantity, min_quantity minQuantity FROM parts WHERE active = 1 AND quantity <= min_quantity ORDER BY quantity, name COLLATE NOCASE LIMIT 50'),
     };
@@ -109,6 +115,7 @@ export function registerStaffRoutes(api: Hono<Env>, db: DatabaseSync, { orderRow
     const v = await body(c, z.object({
       kind: z.enum(['payment', 'refund']), method: z.enum(METHODS), amountCents: cents.min(1, 'Informe um valor maior que zero.'),
     }));
+    if (v.kind === 'refund') requires(c, 'refund');
     const id = idParam(c);
     transaction(db, () => {
       const order = orderRow(id);
@@ -127,6 +134,7 @@ export function registerStaffRoutes(api: Hono<Env>, db: DatabaseSync, { orderRow
     return c.json(orderDetail(id), 201);
   });
   api.post('/orders/:id/payments/:payment/void', (c) => {
+    requires(c, 'refund');
     const id = idParam(c);
     const paymentId = idParam(c, 'payment');
     transaction(db, () => {
@@ -143,47 +151,47 @@ export function registerStaffRoutes(api: Hono<Env>, db: DatabaseSync, { orderRow
 
   // ---------- Estoque ----------
   const partSchema = z.object({
-    name: required(200), sku: text(60).default(''), minQuantity: z.int().min(0).max(99999), costCents: cents, priceCents: cents, active: z.boolean().default(true),
+    name: required(200), sku: text(60).default(''), minQuantity: z.int().min(0).max(99999), costCents: cents, priceCents: cents, active: z.boolean().default(true), supplier: text(200).default(''),
   });
   const quantity = z.int().min(-99999).max(99999);
-  const move = (partId: number, userId: number, delta: number, reason: string) =>
-    run('INSERT INTO stock_movements (part_id, user_id, delta, reason, created_at) VALUES (?, ?, ?, ?, ?)', partId, userId, delta, reason, now());
 
   api.get('/parts', (c) => c.json(all<Part>(`${PART} ORDER BY active DESC, name COLLATE NOCASE`).map((p) => ({ ...p, active: Boolean(p.active) }))));
   api.post('/parts', async (c) => {
+    requires(c, 'stock');
     const v = await body(c, partSchema.extend({ quantity: quantity.min(0) }));
+    if (v.costCents || v.priceCents) requires(c, 'prices');
     checkCode(db, v.sku);
     const id = transaction(db, () => {
-      const partId = Number(run('INSERT INTO parts (name, sku, quantity, min_quantity, cost_cents, price_cents) VALUES (?, ?, ?, ?, ?, ?)',
-        v.name, v.sku, v.quantity, v.minQuantity, v.costCents, v.priceCents).lastInsertRowid);
-      if (v.quantity) move(partId, c.var.user.id, v.quantity, 'Estoque inicial');
+      const partId = Number(run('INSERT INTO parts (name, sku, quantity, min_quantity, cost_cents, price_cents, supplier) VALUES (?, ?, 0, ?, ?, ?, ?)',
+        v.name, v.sku, v.minQuantity, v.costCents, v.priceCents, v.supplier).lastInsertRowid);
+      if (v.quantity) moveStock(db, partId, c.var.user.id, v.quantity, 'Estoque inicial');
       return partId;
     });
     return c.json({ id }, 201);
   });
   api.put('/parts/:id', async (c) => {
     const v = await body(c, partSchema);
-    const row = get<Omit<Part, 'id' | 'quantity'>>('SELECT name, sku, min_quantity minQuantity, cost_cents costCents, price_cents priceCents, active FROM parts WHERE id = ?', idParam(c)) ?? fail(404, 'Peça não encontrada.');
+    if (!can(c.var.user, 'stock')) requires(c, 'prices');
+    const row = get<Omit<Part, 'id' | 'quantity'>>('SELECT name, sku, min_quantity minQuantity, cost_cents costCents, price_cents priceCents, active, supplier FROM parts WHERE id = ?', idParam(c)) ?? fail(404, 'Peça não encontrada.');
     const before = { ...row, active: Boolean(row.active) };
+    if (before.costCents !== v.costCents || before.priceCents !== v.priceCents) requires(c, 'prices');
     // Repetições antigas não impedem de mudar o preço ou o nome.
     if (v.active && (before.sku !== v.sku || !before.active)) checkCode(db, v.sku, idParam(c));
-    run('UPDATE parts SET name = ?, sku = ?, min_quantity = ?, cost_cents = ?, price_cents = ?, active = ? WHERE id = ?',
-      v.name, v.sku, v.minQuantity, v.costCents, v.priceCents, v.active ? 1 : 0, idParam(c));
+    run('UPDATE parts SET name = ?, sku = ?, min_quantity = ?, cost_cents = ?, price_cents = ?, active = ?, supplier = ? WHERE id = ?',
+      v.name, v.sku, v.minQuantity, v.costCents, v.priceCents, v.active ? 1 : 0, v.supplier, idParam(c));
     const changed = describeChanges(before, v, { name: ['Nome'], sku: ['Código'], costCents: ['Custo', money], priceCents: ['Preço', money], minQuantity: ['Aviso de reposição'], active: ['Em uso', yesNo] });
     if (changed) audit(c.var.user.id, 'stock', `${before.name}: ${changed}`);
     return c.json({ ok: true });
   });
   /** Entrada de várias peças de uma vez, como na conferência de uma compra com o leitor de código. */
   api.post('/parts/entries', async (c) => {
+    requires(c, 'stock');
     const v = await body(c, z.object({
       reason: required(200),
       items: z.array(z.object({ partId: z.int(), quantity: z.int().min(1, 'Quantidade inválida.').max(9999) })).min(1, 'Adicione pelo menos uma peça.').max(200),
     }));
     transaction(db, () => {
-      for (const item of v.items) {
-        if (!run('UPDATE parts SET quantity = quantity + ? WHERE id = ?', item.quantity, item.partId).changes) fail(404, 'Peça não encontrada.');
-        move(item.partId, c.var.user.id, item.quantity, v.reason);
-      }
+      for (const item of v.items) receiveStock(db, item.partId, c.var.user.id, item.quantity, v.reason);
     });
     return c.json({ ok: true }, 201);
   });
@@ -191,14 +199,10 @@ export function registerStaffRoutes(api: Hono<Env>, db: DatabaseSync, { orderRow
     `SELECT m.id, m.order_id orderId, m.delta, m.reason, m.created_at createdAt, u.name author
      FROM stock_movements m JOIN users u ON u.id = m.user_id WHERE m.part_id = ? ORDER BY m.id DESC LIMIT 50`, idParam(c))));
   api.post('/parts/:id/movements', async (c) => {
+    requires(c, 'stock');
     const v = await body(c, z.object({ delta: quantity.refine((n) => n !== 0, 'Informe a quantidade.'), reason: required(200) }));
     const id = idParam(c);
-    transaction(db, () => {
-      const part = get<{ quantity: number }>('SELECT quantity FROM parts WHERE id = ?', id) ?? fail(404, 'Peça não encontrada.');
-      if (part.quantity + v.delta < 0) fail(409, `Só há ${part.quantity} em estoque.`);
-      run('UPDATE parts SET quantity = quantity + ? WHERE id = ?', v.delta, id);
-      move(id, c.var.user.id, v.delta, v.reason);
-    });
+    transaction(db, () => (v.delta > 0 ? receiveStock : moveStock)(db, id, c.var.user.id, v.delta, v.reason));
     return c.json({ ok: true }, 201);
   });
 }
@@ -212,6 +216,7 @@ export function registerAdminRoutes(api: Hono<Env>, db: DatabaseSync, audit: Aud
     day: d,
     payments: all<Payment>(`${PAYMENT} WHERE p.day = ? ORDER BY p.id`, d).map((p) => ({ ...p, voided: Boolean(p.voided) })),
     sales: salesOf(db, d),
+    returns: readReturns(db, 'r.day = ?', d),
     expenses: expensesOf(db, d),
     closing: get<NonNullable<CashDay['closing']>>(
       `SELECT k.opening_cents openingCents, k.expected_cents expectedCents, k.counted_cents countedCents, k.note, k.created_at createdAt, u.name author
@@ -245,7 +250,16 @@ export function registerAdminRoutes(api: Hono<Env>, db: DatabaseSync, audit: Aud
     const { from, to } = periodSchema.parse(c.req.query());
     return c.json(buildReport(from, to));
   });
+  api.get('/admin/profit', (c) => {
+    const { from, to } = periodSchema.parse(c.req.query());
+    return c.json(profitReport(db, from, to));
+  });
   function buildReport(from: string, to: string): Report {
+    // A devolução diminui a venda no dia em que acontece. Produto com defeito não volta ao estoque, então o custo dele fica com a loja.
+    const back = get<{ value: number; cost: number }>(`SELECT COALESCE(SUM(ri.quantity * i.unit_cents), 0) value, COALESCE(SUM(ri.quantity * i.cost_cents * ri.restock), 0) cost
+      FROM sale_returns r JOIN sale_return_items ri ON ri.return_id = r.id JOIN sale_items i ON i.id = ri.sale_item_id WHERE r.voided_at IS NULL AND r.day BETWEEN ? AND ?`, from, to)!;
+    const sold = get<Pick<Report, 'sales' | 'salesCents' | 'salesCostCents'>>(`SELECT COUNT(DISTINCT s.id) sales, COALESCE(SUM(i.quantity * i.unit_cents), 0) salesCents,
+      COALESCE(SUM(i.quantity * i.cost_cents), 0) salesCostCents FROM sales s JOIN sale_items i ON i.sale_id = s.id WHERE s.voided_at IS NULL AND s.day BETWEEN ? AND ?`, from, to)!;
     const range = [dayStart(from), dayStart(addDays(to, 1))] as const;
     const delivered = "o.status = 'delivered' AND o.delivered_at >= ? AND o.delivered_at < ?";
     const itemSum = (column: string) => `COALESCE(SUM((SELECT SUM(quantity * ${column}) FROM order_items WHERE order_id = o.id)), 0)`;
@@ -261,11 +275,12 @@ export function registerAdminRoutes(api: Hono<Env>, db: DatabaseSync, audit: Aud
       received: all(`SELECT method, SUM(cents) cents FROM (
           SELECT method, CASE kind WHEN 'refund' THEN -amount_cents ELSE amount_cents END cents FROM payments WHERE voided_at IS NULL AND day BETWEEN ? AND ?
           UNION ALL SELECT p.method, p.amount_cents FROM sales s JOIN sale_payments p ON p.sale_id = s.id WHERE s.voided_at IS NULL AND s.day BETWEEN ? AND ?
-        ) GROUP BY method`, from, to, from, to),
+          UNION ALL SELECT method, -amount_cents FROM sale_returns WHERE voided_at IS NULL AND method IS NOT NULL AND day BETWEEN ? AND ?
+        ) GROUP BY method`, from, to, from, to, from, to),
       cardFeesCents: get<{ n: number }>(`SELECT COALESCE((SELECT SUM(fee_cents) FROM payments WHERE voided_at IS NULL AND day BETWEEN ? AND ?), 0)
-        + COALESCE((SELECT SUM(p.fee_cents) FROM sales s JOIN sale_payments p ON p.sale_id = s.id WHERE s.voided_at IS NULL AND s.day BETWEEN ? AND ?), 0) n`, from, to, from, to)!.n,
-      ...get<Pick<Report, 'sales' | 'salesCents' | 'salesCostCents'>>(`SELECT COUNT(DISTINCT s.id) sales, COALESCE(SUM(i.quantity * i.unit_cents), 0) salesCents,
-        COALESCE(SUM(i.quantity * i.cost_cents), 0) salesCostCents FROM sales s JOIN sale_items i ON i.sale_id = s.id WHERE s.voided_at IS NULL AND s.day BETWEEN ? AND ?`, from, to)!,
+        + COALESCE((SELECT SUM(p.fee_cents) FROM sales s JOIN sale_payments p ON p.sale_id = s.id WHERE s.voided_at IS NULL AND s.day BETWEEN ? AND ?), 0)
+        + COALESCE((SELECT SUM(fee_cents) FROM sale_returns WHERE voided_at IS NULL AND day BETWEEN ? AND ?), 0) n`, from, to, from, to, from, to)!.n,
+      sales: sold.sales, salesCents: sold.salesCents - back.value, salesCostCents: sold.salesCostCents - back.cost,
       expenses: all('SELECT kind, SUM(amount_cents) cents FROM expenses WHERE voided_at IS NULL AND day BETWEEN ? AND ? GROUP BY kind', from, to),
       opened: count('o.created_at >= ? AND o.created_at < ?'),
       approved: count("o.quote_status = 'approved' AND o.quote_decided_at >= ? AND o.quote_decided_at < ?"),

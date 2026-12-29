@@ -1,18 +1,22 @@
 # Manual do Bancada
 
-Para quem trabalha na loja: atendimento, técnicos e administração. Vale para a versão 0.5.0. As imagens usam dados fictícios.
+Para quem trabalha na loja: atendimento, técnicos e administração. Vale para a versão 0.6.0. As imagens usam dados fictícios.
 
 - [Primeiros passos](#primeiros-passos)
 - [Quem pode fazer o quê](#quem-pode-fazer-o-quê)
 - [Do recebimento à entrega](#do-recebimento-à-entrega)
 - [O que o cliente vê](#o-que-o-cliente-vê)
 - [Painel do dia](#painel-do-dia)
+- [Agenda da bancada](#agenda-da-bancada)
 - [A receber](#a-receber)
 - [Aparelhos esquecidos](#aparelhos-esquecidos)
 - [Contas a pagar](#contas-a-pagar)
 - [Clientes repetidos](#clientes-repetidos)
 - [Venda de balcão](#venda-de-balcão)
+- [Trocas e devoluções](#trocas-e-devoluções)
+- [Aparelhos usados](#aparelhos-usados)
 - [Estoque](#estoque)
+- [Lista de compras](#lista-de-compras)
 - [Serviços prontos](#serviços-prontos)
 - [Caixa e despesas](#caixa-e-despesas)
 - [Relatórios](#relatórios)
@@ -47,7 +51,9 @@ Antes de receber o primeiro aparelho, abra **Ajustes** e preencha as seções **
 | Campo | Para que serve |
 |---|---|
 | Nome, telefone e endereço | Aparecem na ordem impressa e na página do cliente |
-| Garantia em dias | Calculada a partir da entrega. Use 0 para não dar garantia |
+| Garantia do conserto em dias | Calculada a partir da entrega. Use 0 para não dar garantia |
+| Garantia da venda em dias | Sugerida em cada venda de balcão. Dá para mudar na hora |
+| Validade do orçamento em dias | Depois desse prazo, o cliente não aprova mais pelo link. Use 0 para o orçamento não vencer |
 | Taxa da maquininha | Percentual que a operadora desconta no débito e no crédito. Sai do lucro nos relatórios |
 | Taxa de diagnóstico | Valor sugerido em cada nova ordem. Use 0,00 para não cobrar |
 | Chave Pix e cidade | Geram o QR Code de pagamento. A cidade é exigida pelo padrão do Pix |
@@ -65,18 +71,30 @@ Ao fechar, o Bancada faz um último backup e desliga. Os celulares da loja perde
 
 ## Quem pode fazer o quê
 
-| Área | Técnico | Administrador |
+Há três tipos de acesso:
+
+- **Administrador:** pode tudo.
+- **Técnico:** atende, conserta e pode ser o responsável por ordens.
+- **Atendente:** atende e vende, mas não aparece como responsável nem na agenda.
+
+Técnicos e atendentes sempre podem abrir e acompanhar ordens, cadastrar clientes, vender, receber pagamentos, ver a agenda, o estoque e a lista de compras, e trocar a própria senha.
+
+O resto é marcado pessoa por pessoa, em **Funcionários**:
+
+| Permissão | Técnico novo | Atendente novo |
 |---|:---:|:---:|
-| Painel, ordens, clientes e vendas | Sim | Sim |
-| A receber, estoque e serviços prontos | Sim | Sim |
-| Receber, devolver e estornar pagamentos | Sim | Sim |
-| Trocar a própria senha | Sim | Sim |
-| Excluir foto de ordem encerrada | Não | Sim |
-| Aparelhos esquecidos, nota do fornecedor e contagem de estoque | Sim | Sim |
-| Contas a pagar, caixa, despesas, relatórios e planilha | Não | Sim |
-| Juntar cadastros de clientes | Não | Sim |
-| Funcionários | Não | Sim |
-| Dados da loja, cor, mensagens, acesso pela rede, backup e registro de mudanças | Não | Sim |
+| Devolver dinheiro, estornar e cancelar vendas (inclui trocas) | Não | Não |
+| Vender abaixo do preço cadastrado | Não | Sim |
+| Mudar preços, custos e serviços prontos | Não | Não |
+| Dar entrada, contar e ajustar o estoque | Sim | Não |
+| Comprar aparelhos usados | Não | Não |
+| Ver e fechar o caixa, com as despesas | Não | Não |
+
+Importar a nota do fornecedor exige as permissões de estoque e de preços, porque a nota muda os custos.
+
+Só administradores veem contas a pagar, relatórios, planilha, funcionários e ajustes da loja, reabrem o caixa, juntam cadastros e excluem fotos de ordens encerradas.
+
+> Quem já era técnico antes da versão 0.6.0 continua com o que podia fazer. Confira cada pessoa em **Funcionários** e desmarque o que não quiser liberar.
 
 ## Do recebimento à entrega
 
@@ -112,6 +130,8 @@ Na ordem aberta:
 3. **Salvar rascunho** guarda sem mostrar ao cliente. **Liberar para aprovação** mostra o orçamento e trava os itens.
 
 Para mudar um orçamento já liberado, use **Reabrir orçamento**. O cliente precisa aprovar de novo.
+
+**Validade:** ao liberar, o orçamento ganha um prazo, que aparece para o cliente. Depois do vencimento, o link não aceita mais a resposta e o Painel avisa. Confira os preços e use **Renovar prazo**, ou reabra o orçamento para corrigi-los. **Avisar** já traz uma mensagem própria para orçamento vencido. A loja ainda pode registrar a resposta do cliente depois do prazo.
 
 ### 4. Registrar a resposta
 
@@ -152,6 +172,7 @@ Para Pix, abra **Mostrar Pix para o cliente pagar aqui**. O QR Code já vem com 
 
 - **Estornar** corrige um lançamento errado. Só funciona no mesmo dia, com o caixa aberto.
 - **Registrar devolução** é para quando o dinheiro volta de verdade para o cliente.
+- Os dois ícones ao lado de cada pagamento **imprimem o recibo** ou o **enviam pelo WhatsApp**.
 
 ### 7. Entregar
 
@@ -186,7 +207,7 @@ O link **não** mostra a senha do aparelho, o número de série, o telefone, o s
 
 - **Atrasadas:** passaram da previsão e ainda não estão prontas.
 - **Para entregar hoje:** a previsão é para hoje.
-- **Orçamentos sem resposta:** enviados há 2 dias ou mais.
+- **Orçamentos sem resposta:** enviados há 2 dias ou mais, ou já vencidos.
 - **Prontas para retirada:** as mais antigas primeiro.
 - **Aguardando peça:** com a peça, o fornecedor e a previsão de chegada. A data fica em vermelho quando já passou.
 - **Esquecidas:** aparelhos prontos há 30 dias ou mais.
@@ -195,6 +216,16 @@ O link **não** mostra a senha do aparelho, o número de série, o telefone, o s
 - **Peças para repor:** chegaram à quantidade de aviso.
 
 O botão **Avisar** abre o WhatsApp do cliente com a mensagem pronta.
+
+## Agenda da bancada
+
+![Agenda](imagens/agenda.png)
+
+Mostra, para cada pessoa, os consertos prometidos nos próximos 7 dias. No alto ficam as ordens atrasadas, e no fim, as que não têm previsão. Ordens prontas não aparecem.
+
+Toque em uma ordem para mudar a previsão ou o responsável. A mudança de data fica no histórico interno da ordem. **O cliente não é avisado:** combine a nova data com ele.
+
+Ao abrir uma ordem nova, o sistema mostra quantos consertos já estão prometidos para o dia escolhido.
 
 ## A receber
 
@@ -234,12 +265,48 @@ Escolha o cadastro que fica e clique em **Juntar ao que fica** no outro. As orde
 
 Para vender capinha, película ou carregador sem abrir ordem:
 
-1. Passe o leitor no código de barras, escolha um **Produto do estoque** ou adicione um **Item avulso**.
-2. Ajuste a quantidade e o preço. Para dar desconto, mude o preço.
+1. Passe o leitor no código de barras, escolha um **Produto do estoque** ou adicione um **Item avulso**. Um celular usado à venda aparece em **Aparelho usado**.
+2. Ajuste a quantidade e o preço. Para dar desconto, mude o preço. Isso exige permissão.
 3. Escolha a forma de pagamento. No Pix, o QR Code aparece na hora. Se o cliente pagar de duas formas ou mais, use **Dividir pagamento** e informe o valor de cada uma.
-4. Clique em **Registrar venda**. O estoque baixa e o valor entra no caixa.
+4. Se quiser, use **Identificar cliente**. Assim a venda aparece no cadastro dele, e fica fácil encontrá-la depois.
+5. Confira a **Garantia em dias**.
+6. Clique em **Registrar venda**. O estoque baixa e o valor entra no caixa.
 
-Uma venda errada pode ser cancelada no mesmo dia, com o caixa aberto, e os produtos voltam ao estoque. Depois disso, registre a devolução do dinheiro como despesa no Caixa e a entrada do produto no Estoque.
+### Recibo
+
+Depois da venda, clique em **Imprimir recibo** e escolha bobina de 80 mm, de 58 mm ou folha A4. O tamanho fica guardado neste computador. Na impressão, deixe as margens em **Nenhuma** e a escala em 100%. Para mandar pelo WhatsApp, abra a venda e use **Enviar recibo**.
+
+O recibo não é nota fiscal.
+
+### Encontrar uma venda
+
+Em **Vendas > Procurar venda**, busque por número, cliente, telefone ou produto. A tela da venda mostra os itens, o cliente e até quando vale a garantia.
+
+## Trocas e devoluções
+
+Abra a venda e clique em **Trocar ou devolver**. Informe quantos produtos voltam e, para peças do estoque, se cada um **volta ao estoque** ou está **com defeito**. Depois escolha:
+
+- **Trocar por outro produto:** o valor vira crédito em uma venda nova. Se o produto novo custar mais, o cliente paga a diferença. Se custar menos, o sistema mostra quanto devolver.
+- **Devolver:** o dinheiro sai do caixa de hoje, na forma escolhida.
+
+A venda original continua no dia em que foi feita, e a devolução entra no dia em que aconteceu. Uma devolução registrada por engano pode ser cancelada no mesmo dia, com o caixa aberto. Para desfazer uma troca, cancele a venda nova.
+
+**Cancelar venda** é só para corrigir um erro, no mesmo dia, com o caixa aberto.
+
+## Aparelhos usados
+
+![Aparelho usado](imagens/usado.png)
+
+Para comprar um aparelho, consertar e revender:
+
+1. Em **Usados**, clique em **Comprar aparelho**. Informe quem está vendendo, com CPF ou CNPJ, o IMEI ou número de série, o valor pago e o preço de venda.
+2. Imprima a **Declaração do vendedor** e colha a assinatura. Ela registra a origem do aparelho.
+3. Lance os gastos: **Usar peça do estoque** dá baixa na peça, e **Lançar outro gasto** serve para serviços de fora.
+4. Venda em **Vendas**, escolhendo o aparelho em **Aparelho usado**.
+
+A tela mostra a compra, os gastos e o lucro de cada aparelho. A compra sai do caixa do dia, a não ser que você marque que já foi paga antes. No relatório, ela só entra no lucro quando o aparelho é vendido.
+
+> O sistema não consulta o IMEI. Confira no site da Anatel, em Celular Legal, antes de pagar.
 
 ## Estoque
 
@@ -248,6 +315,7 @@ Uma venda errada pode ser cancelada no mesmo dia, com o caixa aberto, e os produ
 Cadastre tanto as peças de conserto quanto os produtos do balcão. Em **Abrir**, você edita preços, dá entrada ou saída com o motivo e vê o histórico do item.
 
 - **Avisar quando chegar a** define quando o item aparece como **Repor**.
+- **Fornecedor** separa a [lista de compras](#lista-de-compras). A nota importada preenche sozinha.
 - **Custo** é usado no lucro. Mudar o custo não altera ordens e vendas já registradas.
 - **Tirar de uso** esconde o item das listas de escolha sem apagar o histórico.
 
@@ -289,6 +357,18 @@ O custo já soma frete, IPI e substituição tributária. Se a nota tiver parcel
 
 A contagem fica guardada neste computador até ser concluída, então dá para parar e continuar depois. Se uma peça for vendida no meio, o sistema pede para contá-la de novo.
 
+## Lista de compras
+
+![Lista de compras](imagens/compras.png)
+
+Junta, por fornecedor, as peças que chegaram à quantidade de aviso e as que faltam para ordens aprovadas ou aguardando peça. Confira as quantidades e use 0 no que não quer pedir agora.
+
+1. Cadastre o WhatsApp do fornecedor uma vez.
+2. **Pedir no WhatsApp** abre a conversa com a lista escrita. **Copiar lista** serve para outros meios.
+3. Depois de pedir, clique em **Marcar como pedidas**. Elas saem da lista até chegarem.
+
+Quando você dá entrada na peça ou importa a nota, o pedido é baixado sozinho.
+
 ## Serviços prontos
 
 ![Serviços](imagens/servicos.png)
@@ -299,15 +379,15 @@ Cadastre os consertos mais comuns, como "Troca de tela iPhone 13", com o preço 
 
 ![Caixa](imagens/caixa.png)
 
-Só para administradores. Mostra, por dia, o que entrou das ordens e das vendas e o que saiu em despesas.
+Para administradores e para quem tem a permissão do caixa. Mostra, por dia, o que entrou das ordens e das vendas e o que saiu em devoluções e despesas.
 
-**Despesas** têm cinco tipos: compra de peças, aluguel e contas, salários e comissões, retirada do dono e outras.
+**Despesas** têm cinco tipos: compra de peças, aluguel e contas, salários e comissões, retirada do dono e outras. A compra e o conserto de aparelhos usados são lançados pela tela **Usados**.
 
 Para **fechar o caixa** no fim do dia:
 
 1. Informe o troco inicial e conte o dinheiro da gaveta.
 2. O sistema compara com o esperado e mostra se sobrou ou faltou.
-3. Depois de fechado, o dia não aceita novos pagamentos, vendas ou despesas. **Reabrir caixa** desfaz o fechamento e apaga a contagem.
+3. Depois de fechado, o dia não aceita novos pagamentos, vendas ou despesas. **Reabrir caixa** desfaz o fechamento e apaga a contagem. Só administradores reabrem.
 
 ### Planilha para o contador
 
@@ -332,11 +412,17 @@ A taxa da maquininha é gravada em cada recebimento com cartão. Mudar o percent
 
 O relatório também mostra recebimentos por forma, orçamentos aprovados e recusados, tempo médio até a entrega, garantias acionadas e, por técnico, as entregas e a comissão.
 
+### O que dá mais lucro
+
+![O que dá mais lucro](imagens/lucro.png)
+
+Em **Relatórios > O que dá mais lucro**, veja os serviços, as peças e as marcas que mais deixaram dinheiro no período, já sem o custo das peças. **Paradas no estoque** lista o que não tem saída há 90 dias ou mais e quanto dinheiro está preso ali.
+
 ## Funcionários e comissão
 
 ![Funcionários](imagens/funcionarios.png)
 
-Só para administradores. Cadastre cada pessoa com o próprio e-mail, para o histórico mostrar quem fez o quê. **Tirar acesso** encerra as sessões da pessoa na hora e mantém o histórico dela.
+Só para administradores. Cadastre cada pessoa com o próprio e-mail, para o histórico mostrar quem fez o quê. Ao cadastrar, escolha o tipo de acesso e marque o que a pessoa [também pode fazer](#quem-pode-fazer-o-quê). **Tirar acesso** encerra as sessões da pessoa na hora e mantém o histórico dela.
 
 **Comissão em %** é calculada sobre as ordens entregues em que a pessoa é a responsável. Em **Ajustes > Cobrança**, escolha se a base é o total da ordem ou só a mão de obra.
 
@@ -357,6 +443,7 @@ Em **Ajustes > Mensagens**, mude os textos do jeito da sua loja. As palavras ent
 | `{aparelho}` | Marca e modelo |
 | `{valor}` | Valor em aberto. Só no texto de cobrança |
 | `{dias}` | Há quantos dias o aparelho está pronto. Só no texto de aparelho esquecido |
+| `{validade}` | Data em que o orçamento venceu. Só no texto de orçamento vencido |
 
 Em **Link para avaliar a loja**, cole o endereço de avaliação do Google, que vai no fim da mensagem de pós-venda. Para desfazer uma mudança, use **Voltar ao texto original**.
 
@@ -388,11 +475,16 @@ Ao imprimir a etiqueta, escolha 60 × 40 mm, 50 × 30 mm ou folha comum. Sem o a
 
 O sistema faz uma cópia por dia e outra ao fechar, e guarda as dos últimos 7 dias em que foi usado.
 
-**Segunda cópia:** essas cópias ficam no mesmo computador. Em **Ajustes > Backup**, escolha também um pendrive ou uma pasta do OneDrive ou Google Drive. Se o pendrive estiver desconectado, o sistema avisa ali e tenta de novo mais tarde. Os arquivos contêm dados dos clientes, então use um lugar só seu.
+**Segunda cópia:** essas cópias ficam no mesmo computador. Em **Ajustes > Backup**, escolha também um pendrive ou uma pasta do OneDrive ou Google Drive. Se o pendrive estiver desconectado, o sistema avisa ali e tenta de novo mais tarde. 
+**Senha da segunda cópia:** os arquivos contêm dados dos clientes. Com **Proteger com senha**, quem achar o pendrive ou entrar na pasta não consegue ler nada. As cópias que já estavam na pasta também são protegidas.
+
+- **Anote a senha fora do computador.** Sem ela, ninguém abre as cópias protegidas.
+- Neste computador, a restauração não pede a senha. Em outro, pede.
+- As cópias do próprio computador e a pasta de dados continuam sem senha. Proteja também a conta do Windows.
 
 **Restaurar:** escolha a cópia em **Ajustes > Backup > Restaurar**. Todos os dados voltam ao que eram naquele dia, e todos precisam entrar de novo. Antes da troca, os dados atuais são guardados como "Dados de antes da restauração", para dar para voltar atrás.
 
-**Trocar de computador:** instale o Bancada no novo, crie uma conta provisória, escolha em **Segunda cópia** a pasta onde estão os backups e restaure o mais recente. Depois, entre com a conta de sempre.
+**Trocar de computador:** instale o Bancada no novo, crie uma conta provisória, escolha em **Segunda cópia** a pasta onde estão os backups, sem definir senha, e restaure o mais recente, digitando a senha da cópia se ela tiver uma. Depois, entre com a conta de sempre. Se já havia uma cópia de hoje na pasta, ela aparece como "Cópia que já estava na pasta".
 
 A senha de um aparelho já entregue pode continuar nas cópias antigas até elas serem substituídas.
 
@@ -406,13 +498,16 @@ A senha de um aparelho já entregue pode continuar nas cópias antigas até elas
 | O celular não abre o sistema | Confira se o Bancada está aberto, se o acesso está ligado em Ajustes, se o Wi-Fi é o mesmo e se o Windows permitiu o acesso |
 | A etiqueta antiga não abre mais | O endereço do computador mudou. Busque a ordem pelo número e reserve o endereço no roteador |
 | O Pix não aparece | Falta a chave em Ajustes, a ordem não tem saldo ou, no link do cliente, o orçamento ainda não foi respondido |
-| "Estoque insuficiente" | Dê entrada da peça em Estoque ou retire-a do orçamento |
+| "Estoque insuficiente" | Dê entrada da peça em **Peças** ou retire-a do orçamento |
 | Não consigo registrar pagamento | O caixa de hoje foi fechado, o valor passa do saldo ou o orçamento ainda não foi salvo |
 | Esqueci a senha | Administrador: use o [código de recuperação](#guardar-o-código-de-recuperação). Técnico: peça uma senha nova a um administrador |
 | "Este telefone já está no cadastro" | Use o cadastro que aparece ou marque que é outra pessoa com o mesmo telefone |
 | A nota não é aceita | O arquivo precisa ser o XML da NF-e, não o PDF nem o de uma nota de serviço |
 | O leitor não faz nada | Clique no campo **Código de barras** antes de ler. Se o código aparecer mas nada acontecer, configure o leitor para teclar Enter no fim |
 | "Muitas tentativas" ao entrar | Aguarde 15 minutos |
+| "Seu acesso não permite" | Peça a um administrador para liberar a permissão em **Funcionários** |
+| O cliente não consegue aprovar | O orçamento venceu. Use **Renovar prazo** na ordem |
+| O recibo sai pequeno ou com sobra de papel | Na impressão, escolha o papel da bobina, margens **Nenhuma** e escala de 100% |
 | Não consigo fazer a segunda cópia | Conecte o pendrive ou confira se a pasta ainda existe |
 
 Se o programa não abrir, os detalhes ficam em `%LOCALAPPDATA%\Bancada\bancada.log`. Envie esse arquivo ao suporte.

@@ -2,7 +2,7 @@ import { Check, CheckCircle2, MessageCircle } from 'lucide-react';
 import { type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes, useEffect, useId, useState } from 'react';
 import { METHOD_LABEL, METHODS, type OrderDetail, type Shop, STATUS_LABEL, type Status } from '../shared/domain.ts';
 import type { MessageKind } from '../shared/messages.ts';
-import { api, type ApiError, KIND_OF, orderMessage, osNumber, whatsappUrl } from './lib.ts';
+import { api, type ApiError, kindOf, orderMessage, osNumber, whatsappUrl } from './lib.ts';
 
 type FieldProps = { label: string; name: string; error?: ApiError | null; errorKey?: string; hint?: string };
 
@@ -87,7 +87,7 @@ export function Steps({ status }: { status: Status }) {
 
 interface Contact { shop: Shop; order: Parameters<typeof orderMessage>[1] & { customerPhone: string }; kind?: MessageKind; cents?: number; days?: number; label: string; name?: string; primary?: boolean; onSent?: (order: OrderDetail) => void }
 /** Abre a conversa com a mensagem pronta e anota no histórico da ordem que ela foi aberta. */
-export const WhatsApp = ({ shop, order, kind = KIND_OF[order.status] ?? 'update', cents, days, label, name, primary, onSent }: Contact) => (
+export const WhatsApp = ({ shop, order, kind = kindOf(order), cents, days, label, name, primary, onSent }: Contact) => (
   <a className={primary ? 'btn primary' : 'btn'} target="_blank" rel="noreferrer" aria-label={name} href={whatsappUrl(order.customerPhone, orderMessage(shop, order, kind, cents, days))}
     onClick={() => void api<OrderDetail>('POST', `/orders/${order.id}/notices`, { kind }).then(onSent, () => undefined)}><MessageCircle aria-hidden />{label}</a>
 );

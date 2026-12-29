@@ -9,7 +9,7 @@ const app = createApp(db);
 let cookie = '';
 
 async function call<T = unknown>(method: string, path: string, body: unknown): Promise<T> {
-  const res = await app.request(`/api${path}`, { method, body: JSON.stringify(body), headers: { 'content-type': 'application/json', cookie } });
+  const res = await app.request(`/api${path}`, { method, ...(method === 'GET' ? {} : { body: JSON.stringify(body) }), headers: { 'content-type': 'application/json', cookie } });
   if (!res.ok) throw new Error(`${path}: ${await res.text()}`);
   cookie = res.headers.get('set-cookie')?.split(';')[0] ?? cookie;
   return (await res.json()) as T;
@@ -24,9 +24,11 @@ await call('PUT', '/admin/shop', {
 });
 
 for (const [name, email] of [['Téo Ramos', 'teo@bancada.app'], ['Lia Moura', 'lia@bancada.app']]) await call('POST', '/admin/users', { name, email, password: 'demo1234', role: 'technician', commissionBps: 1000 });
+await call('POST', '/admin/users', { name: 'Nina Rocha', email: 'nina@bancada.app', password: 'demo1234', role: 'attendant' });
 const parts: Record<string, number> = {};
 for (const [index, [name, quantity, minQuantity, costCents, priceCents]] of ([['Bateria', 6, 2, 9500, 18000], ['Tela compatível', 1, 2, 27000, 48000], ['Conector de carga', 9, 3, 3500, 12000], ['Capinha transparente', 14, 4, 800, 3500], ['Película de vidro', 0, 5, 400, 3000]] as const).entries())
-  parts[name] = (await call<{ id: number }>('POST', '/parts', { name, sku: `789000000010${index}`, quantity, minQuantity, costCents, priceCents })).id;
+  parts[name] = (await call<{ id: number }>('POST', '/parts', { name, sku: `789000000010${index}`, quantity, minQuantity, costCents, priceCents, supplier: name === 'Capinha transparente' || name === 'Película de vidro' ? 'Acessórios & Cia' : 'Distribuidora Central' })).id;
+await call('PUT', '/suppliers', { name: 'Distribuidora Central', phone: '(11) 5555-0190' });
 
 type Seed = [string, string, string, string, string, string, number, string | null, [('service' | 'part'), string, number][], string[]];
 const seeds: Seed[] = [
@@ -64,7 +66,18 @@ await call('POST', `/orders/${forgotten}/status`, { status: 'ready' });
 db.prepare('UPDATE orders SET created_at = ?, ready_at = ? WHERE id = ?').run(new Date(Date.now() - 80 * 86_400_000).toISOString(), new Date(Date.now() - 66 * 86_400_000).toISOString(), forgotten);
 for (const [kind, description, amountCents, due, monthly] of [['bills', 'Aluguel', 180_000, 2, true], ['bills', 'Internet', 12_990, -1, true], ['parts', 'Distribuidora Central, parcela 2 de 3', 64_000, 21, false]] as const)
   await call('POST', '/admin/bills', { kind, description, amountCents, due: day(due), monthly });
-await call('PUT', `/parts/${parts['Bateria']}`, { name: 'Bateria', sku: '7890000000100', minQuantity: 2, costCents: 9500, priceCents: 18900 });
-db.prepare('UPDATE orders SET quote_sent_at = ? WHERE id = 6').run(new Date(Date.now() - 3 * 86_400_000).toISOString());
+await call('PUT', `/parts/${parts['Bateria']}`, { name: 'Bateria', sku: '7890000000100', minQuantity: 2, costCents: 9500, priceCents: 18900, supplier: 'Distribuidora Central' });
+db.prepare('UPDATE orders SET quote_sent_at = ?, quote_until = ? WHERE id = 6').run(new Date(Date.now() - 8 * 86_400_000).toISOString(), day(-1));
+// Vendas com cliente, uma troca, e aparelhos usados: um à venda e um já vendido.
+await call('POST', '/sales', { payments: [{ method: 'debit', amountCents: 3500 }], items: [{ description: 'Capinha transparente', quantity: 1, unitCents: 3500, partId: parts['Capinha transparente'] }], customer: { name: 'Otávio Reis', phone: '(11) 95555-0199' } });
+const { items: [bought] } = await call<{ items: { id: number }[] }>('GET', '/sales/2', undefined);
+await call('POST', '/sales', { payments: [{ method: 'cash', amountCents: 4500 }], items: [{ description: 'Carregador USB-C', quantity: 1, unitCents: 8000 }], exchange: { saleId: 2, items: [{ itemId: bought!.id, quantity: 1, restock: true }], reason: 'Modelo errado' } });
+const usado = { deviceType: 'Celular', accessories: 'Carregador', document: '529.982.247-25', method: 'pix' };
+await call('POST', '/used', { ...usado, brand: 'Apple', model: 'iPhone 11 64 GB', serial: '356789010000123', condition: 'Bateria em 79%, riscos leves na tela', buyCents: 85_000, priceCents: 149_000, customer: { name: 'Sérgio Lima', phone: '(11) 95555-0201' } });
+await call('POST', '/used/1/costs', { kind: 'part', partId: parts['Bateria'], quantity: 1 });
+await call('POST', '/used', { ...usado, brand: 'Samsung', model: 'Galaxy A54', serial: '356789010000456', condition: 'Ótimo estado', buyCents: 60_000, priceCents: 95_000, customer: { name: 'Paula Nunes', phone: '(11) 95555-0202' } });
+await call('POST', '/sales', { payments: [{ method: 'pix', amountCents: 92_000 }], items: [{ description: 'Celular Samsung Galaxy A54, usado, série 356789010000456', quantity: 1, unitCents: 92_000, deviceId: 2 }], customer: { name: 'Igor Matos', phone: '(11) 95555-0203' } });
+const { id: parada } = await call<{ id: number }>('POST', '/parts', { name: 'Tela Moto G7', sku: '7890000000105', quantity: 3, minQuantity: 0, costCents: 14_000, priceCents: 29_000, supplier: 'Distribuidora Central' });
+db.prepare('UPDATE stock_movements SET created_at = ? WHERE part_id = ?').run(new Date(Date.now() - 130 * 86_400_000).toISOString(), parada);
 db.close();
 console.log('Demonstração pronta. Entre com demo@bancada.app e senha demo1234');

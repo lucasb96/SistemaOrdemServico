@@ -2,7 +2,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { Hono } from 'hono';
 import { z } from 'zod';
-import { type Customer, type DeviceVisit, FORGOTTEN_DAYS, type ForgottenOrder, type OrderDetail, phoneKey, type User } from '../shared/domain.ts';
+import { type Agenda, type Customer, type DeviceVisit, FORGOTTEN_DAYS, type ForgottenOrder, type OrderDetail, type OrderSummary, phoneKey, type User } from '../shared/domain.ts';
 import { MESSAGE_KINDS, MESSAGE_LABEL } from '../shared/messages.ts';
 import type { Audit } from './audit.ts';
 import { transaction } from './db.ts';
@@ -38,6 +38,14 @@ export function registerFollowupRoutes(api: Api, db: DatabaseSync, { summary, or
       FROM orders o JOIN customers c ON c.id = o.customer_id WHERE ${clean} = ? ORDER BY o.id DESC LIMIT 20`, serial));
   });
 
+  /** Uma semana de trabalho por fazer, mais o que está atrasado ou sem data. Aparelho pronto não ocupa mais a bancada. */
+  api.get('/agenda', (c) => {
+    const from = z.iso.date('Data inválida.').parse(c.req.query('from') ?? localDay());
+    const to = addDays(from, 6);
+    return c.json({ from, to, team: all("SELECT id, name FROM users WHERE active = 1 AND role <> 'attendant' ORDER BY name COLLATE NOCASE"),
+      orders: all<OrderSummary>(`${summary} WHERE o.status NOT IN ('ready', 'delivered', 'canceled') AND (o.due_date IS NULL OR o.due_date <= ?) ORDER BY o.due_date, o.id`, to > localDay() ? to : localDay()) } satisfies Agenda);
+  });
+
   api.get('/forgotten', (c) => c.json(forgottenOrders(db, summary)));
   /** O sistema só sabe que a conversa foi aberta. O envio quem faz é a pessoa, no WhatsApp. */
   api.post('/orders/:id/notices', async (c) => {
@@ -64,6 +72,8 @@ export function registerMergeRoute(api: Api, db: DatabaseSync, audit: Audit) {
       run('UPDATE customers SET email = ?, document = ?, notes = ? WHERE id = ?', kept.email || removed.email, kept.document || removed.document,
         [kept.notes, removed.notes, removed.document && kept.document && removed.document !== kept.document && `Outro documento: ${removed.document}`, removed.email && kept.email && removed.email !== kept.email && `Outro e-mail: ${removed.email}`].filter(Boolean).join('\n').slice(0, 1000), keep);
       const { changes } = run('UPDATE orders SET customer_id = ? WHERE customer_id = ?', keep, remove);
+      run('UPDATE sales SET customer_id = ? WHERE customer_id = ?', keep, remove);
+      run('UPDATE used_devices SET seller_id = ? WHERE seller_id = ?', keep, remove);
       run('DELETE FROM customers WHERE id = ?', remove);
       audit(c.var.user.id, 'customers', `Cadastro de ${removed.name} (${removed.phone}) juntado ao de ${kept.name}. Ordens passadas: ${changes}`);
     });
