@@ -14,7 +14,7 @@ import { moveStock } from './stock.ts';
 
 const DEVICE = `SELECT d.id, d.device_type deviceType, d.brand, d.model, d.serial, d.condition, d.accessories, d.day, d.buy_cents buyCents, d.price_cents priceCents,
   (SELECT COALESCE(SUM(amount_cents), 0) FROM used_costs WHERE device_id = d.id) costsCents, d.seller_id sellerId, c.name sellerName,
-  d.sale_id saleId, s.day soldDay, (SELECT unit_cents FROM sale_items WHERE sale_id = d.sale_id AND device_id = d.id) soldCents, d.canceled_at IS NOT NULL canceled, d.expense_id expenseId, u.name author
+  d.sale_id saleId, s.day soldDay, (SELECT unit_cents - discount_cents FROM sale_items WHERE sale_id = d.sale_id AND device_id = d.id) soldCents, d.canceled_at IS NOT NULL canceled, d.expense_id expenseId, u.name author
   FROM used_devices d JOIN customers c ON c.id = d.seller_id JOIN users u ON u.id = d.user_id LEFT JOIN sales s ON s.id = d.sale_id`;
 type Row = UsedDevice & { expenseId: number | null; author: string };
 const serialKey = (serial: string) => serial.toUpperCase().replace(/[^A-Z0-9]/g, '');

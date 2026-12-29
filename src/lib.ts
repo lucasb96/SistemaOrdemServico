@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { fillMessage, type MessageKind } from '../shared/messages.ts';
-import { dueCents, methodText, money, type OpenInstallment, parseMoney, type OrderDetail, type Payment, type PhotoStage, type QuoteStatus, type Sale, type Shop, shopPix, signedCents, type Status, totalCents } from '../shared/domain.ts';
+import { type CompanyInvoice, dueCents, type Estimate, methodText, money, type OpenInstallment, orderTotal, parseMoney, type OrderDetail, type Payment, type PhotoStage, type QuoteStatus, type Sale, type Shop, shopPix, signedCents, type Status } from '../shared/domain.ts';
 
 export class ApiError extends Error {
   status: number;
@@ -171,9 +171,9 @@ const KIND_OF: Partial<Record<Status, MessageKind>> = { awaiting_approval: 'quot
 export const isExpired = (o: { status: Status; quoteUntil?: string | null }) => o.status === 'awaiting_approval' && !!o.quoteUntil && o.quoteUntil < today();
 export const kindOf = (o: { status: Status; quoteUntil?: string | null }): MessageKind => (isExpired(o) ? 'expired' : KIND_OF[o.status] ?? 'update');
 /** Mensagem pronta para o WhatsApp, com os textos de Ajustes. O link só vai junto quando o cliente consegue abri-lo. */
-export function orderMessage(shop: Shop, o: { id: number; token: string; status: Status; customerName: string; deviceType: string; brand: string; model: string; quoteUntil?: string | null }, kind: MessageKind = kindOf(o), cents = 0, days = 0) {
+export function orderMessage(shop: Shop, o: { id: number; token: string; status: Status; customerName: string; deviceType: string; brand: string; model: string; quoteUntil?: string | null; loaner?: string }, kind: MessageKind = kindOf(o), cents = 0, days = 0) {
   const until = o.quoteUntil ? formatDate(o.quoteUntil) : '';
-  const text = fillMessage(shop.messages[kind], { cliente: o.customerName.split(/\s+/)[0]!, loja: shop.name, ordem: osNumber(o.id), aparelho: deviceName(o), valor: money(cents), dias: String(days), validade: until }) + (kind === 'quote' && until ? ` Ele vale até ${until}.` : '');
+  const text = fillMessage(shop.messages[kind], { cliente: o.customerName.split(/\s+/)[0]!, loja: shop.name, ordem: osNumber(o.id), aparelho: deviceName(o), valor: money(cents), dias: String(days), validade: until, reserva: o.loaner ?? '' }) + (kind === 'quote' && until ? ` Ele vale até ${until}.` : '');
   if (kind === 'review') return shop.reviewUrl ? `${text} ${shop.reviewUrl}` : text;
   const url = trackingUrl(shop, o.token);
   if (isLocalUrl(url)) return text;
@@ -186,11 +186,20 @@ export function installmentMessage(shop: Shop, i: OpenInstallment) {
   const pix = shopPix(shop, `V${i.saleId}P${i.number}`, i.openCents);
   return pix ? `${text}\n\nPix copia e cola:\n${pix}` : text;
 }
+/** Preço passado sem ordem: `price` envia o valor, `estimate` lembra quem não voltou. */
+export const estimateMessage = (shop: Shop, e: Estimate, kind: 'price' | 'estimate') => fillMessage(shop.messages[kind], { cliente: e.name.split(/\s+/)[0]!, loja: shop.name, aparelho: deviceName(e), servico: e.service, valor: money(e.priceCents) })
+  + (e.until && e.until >= today() ? ` O valor vale até ${formatDate(e.until)}.` : '');
+export const invoicePix = (shop: Shop, f: CompanyInvoice) => shopPix(shop, `F${f.id}`, f.openCents);
+export function invoiceMessage(shop: Shop, f: CompanyInvoice) {
+  const text = fillMessage(shop.messages.invoice, { cliente: f.customerName, loja: shop.name, fatura: osNumber(f.id), ordens: f.count === 1 ? '1 ordem' : `${f.count} ordens`, valor: money(f.openCents), vencimento: formatDate(f.due) });
+  const pix = invoicePix(shop, f);
+  return pix ? `${text}\n\nPix copia e cola:\n${pix}` : text;
+}
 /** Recibos em texto, para o WhatsApp. */
-export const saleText = (shop: Shop, s: Sale) => [`*${shop.name}*`, `Venda ${osNumber(s.id)}, ${formatDate(s.day)}`, '', ...s.items.map((i) => `${i.quantity} × ${i.description}: ${money(i.quantity * i.unitCents)}`), `*Total: ${money(s.totalCents)}*`,
+export const saleText = (shop: Shop, s: Sale) => [`*${shop.name}*`, `Venda ${osNumber(s.id)}, ${formatDate(s.day)}`, '', ...s.items.map((i) => `${i.quantity} × ${i.description}: ${money(i.quantity * i.unitCents)}`), ...(s.discountCents ? [`Desconto: ${money(s.discountCents)}`] : []), `*Total: ${money(s.totalCents)}*`,
   ...(s.creditCents ? [`Crédito da troca: ${money(s.creditCents)}`] : []), ...s.payments.map((p) => `${methodText(p)}: ${money(p.amountCents)}`), ...s.installments.map((i) => `Parcela ${i.number}, ${formatDate(i.due)}: ${money(i.amountCents)}${i.paidCents >= i.amountCents ? ' (paga)' : ''}`), ...(s.warrantyUntil ? ['', `Garantia até ${formatDate(s.warrantyUntil)}.`] : []), '', 'Este recibo não é documento fiscal.'].join('\n');
 export function paymentText(shop: Shop, o: OrderDetail, p: Payment) {
-  const missing = dueCents(o, totalCents(o.items)) - o.payments.reduce((n, x) => n + signedCents(x), 0);
+  const missing = dueCents(o, orderTotal(o)) - o.payments.reduce((n, x) => n + signedCents(x), 0);
   return [`*${shop.name}*`, `${p.kind === 'refund' ? 'Devolução' : 'Pagamento'} da ordem ${osNumber(o.id)}, ${formatDate(p.day)}`, deviceName(o), '', `*${money(p.amountCents)}* em ${methodText(p)}`,
     ...(missing > 0 ? [`Falta: ${money(missing)}`] : []), '', 'Este recibo não é documento fiscal.'].join('\n');
 }

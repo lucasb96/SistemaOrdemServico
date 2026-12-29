@@ -3,7 +3,8 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 import { customerRows, type Columns, guessColumns, IMPORT_FIELDS, type ImportKind, type ImportResult, MAX_IMPORT_ROWS, partRows } from '../../shared/importer.ts';
 import { readSheet } from '../../shared/sheet.ts';
-import { api, ApiError, useAction } from '../lib.ts';
+import type { ImportEntry } from '../../shared/domain.ts';
+import { api, ApiError, formatDateTime, useAction, useGet } from '../lib.ts';
 import { Alert, PageHead } from '../ui.tsx';
 import { AdminOnly } from './Finance.tsx';
 
@@ -18,6 +19,7 @@ export function ImportSheet({ kind }: { kind: ImportKind }) {
   const { busy, error, run } = useAction();
   const [sheet, setSheet] = useState<{ name: string; header: string[]; lines: Line[] } | null>(null);
   const [done, setDone] = useState<ImportResult | null>(null);
+  const past = useGet<ImportEntry[]>(`/admin/imports?kind=${kind}`);
   return (
     <AdminOnly>
       <PageHead title={text.title} subtitle={text.subtitle}><Link className="btn" to={text.back}>Voltar</Link></PageHead>
@@ -41,8 +43,28 @@ export function ImportSheet({ kind }: { kind: ImportKind }) {
       </section>
       {done && <section className="card stack"><h2>Planilha importada</h2><p role="status">{done.created} {done.created === 1 ? text.one : text.many}{done.updated > 0 && `, ${done.updated} com preço atualizado`}.</p>
         {done.skipped.length > 0 && <Skipped result={done} />}<div><Link className="btn primary" to={text.back}>{kind === 'customers' ? 'Ver clientes' : 'Ver peças'}</Link></div></section>}
-      {sheet && <Mapping key={sheet.name + sheet.lines.length} kind={kind} {...sheet} onDone={(result) => { setSheet(null); setDone(result); }} />}
+      {sheet && <Mapping key={sheet.name + sheet.lines.length} kind={kind} {...sheet} onDone={(result) => { setSheet(null); setDone(result); void past.reload(); }} />}
+      {past.data && past.data.length > 0 && <Previous entries={past.data} kind={kind} onUndone={() => { setDone(null); void past.reload(); }} />}
     </AdminOnly>
+  );
+}
+
+function Previous({ entries, kind, onUndone }: { entries: ImportEntry[]; kind: ImportKind; onUndone: () => void }) {
+  const { busy, error, run } = useAction();
+  const [result, setResult] = useState('');
+  const [one, many] = kind === 'customers' ? ['cliente', 'clientes'] : ['peça', 'peças'];
+  const undo = (i: ImportEntry) => run(async () => {
+    const r = await api<{ removed: number; restored: number; kept: number }>('POST', `/admin/imports/${i.id}/undo`);
+    setResult([`${r.removed} ${r.removed === 1 ? one : many} fora do cadastro`, r.restored > 0 && `${r.restored} com o preço de antes`, r.kept > 0 && `${r.kept} ${r.kept === 1 ? 'mantido, porque já foi usado ou alterado' : 'mantidos, porque já foram usados ou alterados'}`].filter(Boolean).join('. '));
+    onUndone();
+  }, 'Importação desfeita');
+  return (
+    <section className="card stack"><h2>Importações anteriores</h2>
+      <p className="muted">Desfazer tira o que a planilha trouxe. O que já foi usado ou alterado depois fica como está.</p>
+      <ul className="team">{entries.map((i) => <li key={i.id} className={i.undone ? 'voided' : undefined}><div><strong>{formatDateTime(i.createdAt)}</strong><small>{i.created} {i.created === 1 ? `${one} nov${kind === 'customers' ? 'o' : 'a'}` : `${many} nov${kind === 'customers' ? 'os' : 'as'}`}{i.updated > 0 && `, ${i.updated} com preço atualizado`}, por {i.author}{i.undone && '. Desfeita'}</small></div>
+        {!i.undone && <button className="btn" disabled={busy} aria-label={`Desfazer a importação de ${formatDateTime(i.createdAt)}`} onClick={() => { if (confirm('Desfazer esta importação?')) void undo(i); }}>Desfazer</button>}</li>)}</ul>
+      {result && <p role="status">{result}.</p>}<Alert error={error} />
+    </section>
   );
 }
 

@@ -14,7 +14,8 @@ export function InstallmentWhatsApp({ item, label, primary, onSent }: { item: Op
 export function Balances() {
   const { data, error, reload } = useGet<OpenBalance[]>('/balances');
   const installments = useGet<OpenInstallment[]>('/installments');
-  const owed = data?.filter((o) => o.balanceCents > 0) ?? [];
+  const owed = data?.filter((o) => o.balanceCents > 0 && !o.billed) ?? [];
+  const billed = data?.filter((o) => o.balanceCents > 0 && o.billed).reduce((n, o) => n + o.balanceCents, 0) ?? 0;
   const refunds = data?.filter((o) => o.balanceCents < 0) ?? [];
   const day = today();
   const late = installments.data?.filter((i) => i.due < day) ?? [];
@@ -24,6 +25,7 @@ export function Balances() {
     <>
       <PageHead title="A receber" subtitle="Aparelhos entregues com pagamento em aberto e parcelas de vendas a prazo." />
       {!data || !installments.data ? <Loading error={failed} retry={() => { void reload(); void installments.reload(); }} /> : !data.length && !installments.data.length ? <Empty icon={<Banknote />}><p>Nada em aberto: todo aparelho entregue foi pago e não há parcelas a vencer.</p></Empty> : <>
+        {billed > 0 && <div className="note split"><p>Empresas que pagam por fatura devem {money(billed)}. A cobrança delas é feita à parte.</p><Link className="btn" to="/empresas">Ver empresas</Link></div>}
         {late.length > 0 && <Installments title="Parcelas vencidas" items={late} onSent={installments.reload} />}
         {owed.length > 0 && <List title="Clientes que devem" orders={owed} hint="Aparelhos já entregues com saldo em aberto, os mais antigos primeiro. Abra a ordem para registrar o pagamento." />}
         {next.length > 0 && <Installments title="Próximas parcelas" items={next} onSent={installments.reload} />}

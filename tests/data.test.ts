@@ -104,7 +104,7 @@ test('banco da versão 8 ganha o esquema novo sem mudar totais', async () => {
     INSERT INTO order_items (order_id, kind, description, quantity, unit_cents) VALUES (1, 'service', 'Reparo', 2, 500);`);
   old.close();
   const db = openDb(path);
-  assert.equal(SCHEMA_VERSION, 9);
+  assert.equal(SCHEMA_VERSION, 10);
   assert.deepEqual({ ...db.prepare('SELECT SUM(quantity * unit_cents) total, MIN(chosen) chosen, MAX(choice) choice FROM order_lines').get() }, { total: 1000, chosen: 1, choice: '' });
   assert.equal((await createApp(db).request('/api/public/t')).status, 200);
   db.close();

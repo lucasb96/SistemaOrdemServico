@@ -2,7 +2,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { Hono } from 'hono';
 import {
-  countsAsCost, dueCents, type Expense, EXPENSE_KINDS, EXPENSE_LABEL, METHOD_LABEL, METHODS, type Method, type QuoteStatus, type Report, reportTotals, type Shop, type User,
+  countsAsCost, dueCents, type Expense, EXPENSE_KINDS, EXPENSE_LABEL, CASH_MOVEMENT_LABEL, METHOD_LABEL, METHODS, type Method, type QuoteStatus, type Report, reportTotals, type Shop, type User,
 } from '../shared/domain.ts';
 import { addDays, dayStart, localDay, queries } from './http.ts';
 import { periodSchema } from './management.ts';
@@ -22,7 +22,7 @@ export function registerExportRoutes(api: Hono<{ Variables: { user: User } }>, d
     return {
       name: 'Resumo', header: [`${shop().name}, de ${br(from)} a ${br(to)}`, 'Valor'], widths: [48, 16], rows: [
         ['Ordens entregues', money(r.billedCents)], ['Taxas de diagnóstico', money(r.feesCents)], ['Vendas de balcão', money(r.salesCents)],
-        ['Custo das peças usadas e vendidas', money(-r.partsCostCents - r.salesCostCents)], ['Taxa da maquininha', money(-r.cardFeesCents)],
+        ['Custo das peças usadas e vendidas', money(-r.partsCostCents - r.salesCostCents)], ['Taxa da maquininha', money(-r.cardFeesCents)], ['Serviço de outras oficinas', money(-r.outsourcedCents)], ['Peças perdidas por defeito', money(-r.defectCents)], ['Recuperado com fornecedores', money(r.recoveredCents)],
         ...EXPENSE_KINDS.filter(countsAsCost).map((k): Cell[] => [EXPENSE_LABEL[k], money(-t.expense(k))]),
         [t.profit < 0 ? 'Prejuízo' : 'Lucro', money(t.profit)], [],
         ...METHODS.map((m): Cell[] => [`Recebido em ${METHOD_LABEL[m]}`, money(r.received.find((x) => x.method === m)?.cents ?? 0)]),
@@ -63,26 +63,27 @@ export function registerExportRoutes(api: Hono<{ Variables: { user: User } }>, d
   }
 
   const sales = (from: string, to: string): Sheet => ({
-    name: 'Vendas', header: ['Dia', 'Venda', 'Produto', 'Quantidade', 'Valor unitário', 'Total', 'Custo', 'Forma'], widths: [12, 9, 40, 12, 15, 14, 14, 12],
+    name: 'Vendas', header: ['Dia', 'Venda', 'Produto', 'Quantidade', 'Valor unitário', 'Desconto', 'Total', 'Custo', 'Forma'], widths: [12, 9, 40, 12, 15, 14, 14, 14, 12],
     // Devoluções entram com sinal de menos, para a soma ser a mesma do Resumo.
-    rows: all<{ day: string; id: number; description: string; quantity: number; unit: number; cost: number; methods: string | null }>(
-      `SELECT s.day, s.id, i.description, i.quantity, i.unit_cents unit, i.cost_cents cost, (SELECT group_concat(method) FROM (SELECT method FROM sale_payments WHERE sale_id = s.id UNION ALL SELECT DISTINCT 'later' FROM sale_installments WHERE sale_id = s.id)) methods FROM sales s JOIN sale_items i ON i.sale_id = s.id
+    rows: all<{ day: string; id: number; description: string; quantity: number; unit: number; discount: number; cost: number; methods: string | null }>(
+      `SELECT s.day, s.id, i.description, i.quantity, i.unit_cents unit, i.discount_cents discount, i.cost_cents cost, (SELECT group_concat(method) FROM (SELECT method FROM sale_payments WHERE sale_id = s.id UNION ALL SELECT DISTINCT 'later' FROM sale_installments WHERE sale_id = s.id)) methods FROM sales s JOIN sale_items i ON i.sale_id = s.id
        WHERE s.voided_at IS NULL AND s.day BETWEEN ? AND ?
-       UNION ALL SELECT r.day, r.sale_id, 'Devolvido: ' || i.description, -ri.quantity, i.unit_cents, i.cost_cents * ri.restock, r.method
+       UNION ALL SELECT r.day, r.sale_id, 'Devolvido: ' || i.description, -ri.quantity, i.unit_cents, -ri.discount_cents, i.cost_cents * ri.restock, r.method
        FROM sale_returns r JOIN sale_return_items ri ON ri.return_id = r.id JOIN sale_items i ON i.id = ri.sale_item_id WHERE r.voided_at IS NULL AND r.day BETWEEN ? AND ?
        ORDER BY 1, 2`, from, to, from, to)
-      .map((i) => [date(i.day), i.id, i.description, i.quantity, money(i.unit), money(i.quantity * i.unit), money(i.quantity * i.cost), i.methods?.split(',').map((m) => (m === 'later' ? 'A prazo' : METHOD_LABEL[m as Method])).join(' e ') ?? 'Troca']),
+      .map((i) => [date(i.day), i.id, i.description, i.quantity, money(i.unit), money(i.discount), money(i.quantity * i.unit - i.discount), money(i.quantity * i.cost), i.methods?.split(',').map((m) => (m === 'later' ? 'A prazo' : METHOD_LABEL[m as Method])).join(' e ') ?? 'Troca']),
   });
 
   const orders = (from: string, to: string): Sheet => ({
     name: 'Ordens entregues',
-    header: ['Ordem', 'Recebida', 'Entregue', 'Cliente', 'CPF ou CNPJ', 'Aparelho', 'Técnico', 'Orçamento', 'Serviços', 'Peças', 'Taxa de diagnóstico', 'Total devido', 'Pago', 'Custo das peças', 'Comissão'],
-    widths: [9, 12, 12, 28, 20, 28, 20, 12, 14, 14, 19, 14, 14, 16, 14],
-    rows: all<{ id: number; createdAt: string; deliveredAt: string; customer: string; document: string; device: string; technician: string | null; quoteStatus: QuoteStatus; fee: number; services: number; parts: number; cost: number; paid: number; commission: number }>(
+    header: ['Ordem', 'Recebida', 'Entregue', 'Cliente', 'CPF ou CNPJ', 'Aparelho', 'Técnico', 'Orçamento', 'Serviços', 'Peças', 'Desconto já tirado', 'Taxa de diagnóstico', 'Total devido', 'Pago', 'Custo das peças', 'Comissão'],
+    widths: [9, 12, 12, 28, 20, 28, 20, 12, 14, 14, 18, 19, 14, 14, 16, 14],
+    rows: all<{ id: number; createdAt: string; deliveredAt: string; customer: string; document: string; device: string; technician: string | null; quoteStatus: QuoteStatus; fee: number; services: number; parts: number; discount: number; cost: number; paid: number; commission: number }>(
       `SELECT o.id, o.created_at createdAt, o.delivered_at deliveredAt, c.name customer, c.document, trim(o.device_type || ' ' || o.brand || ' ' || o.model) device, t.name technician,
         o.quote_status quoteStatus, o.diagnostic_fee_cents fee, o.commission_cents commission,
-        (SELECT COALESCE(SUM(quantity * unit_cents), 0) FROM order_lines WHERE order_id = o.id AND kind = 'service') services,
-        (SELECT COALESCE(SUM(quantity * unit_cents), 0) FROM order_lines WHERE order_id = o.id AND kind = 'part') parts,
+        (SELECT COALESCE(SUM(total_cents), 0) FROM order_lines WHERE order_id = o.id AND kind = 'service') services,
+        (SELECT COALESCE(SUM(total_cents), 0) FROM order_lines WHERE order_id = o.id AND kind = 'part') parts,
+        (SELECT COALESCE(SUM(discount_cents), 0) FROM order_lines WHERE order_id = o.id) discount,
         (SELECT COALESCE(SUM(quantity * cost_cents), 0) FROM order_lines WHERE order_id = o.id) cost,
         (SELECT COALESCE(SUM(CASE kind WHEN 'refund' THEN -amount_cents ELSE amount_cents END), 0) FROM payments WHERE order_id = o.id AND voided_at IS NULL) paid
        FROM orders o JOIN customers c ON c.id = o.customer_id LEFT JOIN users t ON t.id = o.technician_id
@@ -92,7 +93,7 @@ export function registerExportRoutes(api: Hono<{ Variables: { user: User } }>, d
         const refused = o.quoteStatus === 'rejected';
         const amount = (cents: number) => money(refused ? 0 : cents);
         return [osNumber(o.id), date(localDay(new Date(o.createdAt))), date(localDay(new Date(o.deliveredAt))), o.customer, o.document, o.device, o.technician, refused ? 'Recusado' : o.quoteStatus === 'approved' ? 'Aprovado' : 'Sem resposta',
-          amount(o.services), amount(o.parts), money(refused ? o.fee : 0), money(dueCents({ status: 'delivered', quoteStatus: o.quoteStatus, diagnosticFeeCents: o.fee }, o.services + o.parts)), money(o.paid), amount(o.cost), money(o.commission)];
+          amount(o.services), amount(o.parts), amount(o.discount), money(refused ? o.fee : 0), money(dueCents({ status: 'delivered', quoteStatus: o.quoteStatus, diagnosticFeeCents: o.fee }, o.services + o.parts)), money(o.paid), amount(o.cost), money(o.commission)];
       }),
   });
 
@@ -104,9 +105,16 @@ export function registerExportRoutes(api: Hono<{ Variables: { user: User } }>, d
       .map((k) => [date(k.day), money(k.opening), money(k.expected), money(k.counted), money(k.counted - k.expected), k.author, k.note]),
   });
 
+  /** À parte do Caixa, porque não são receita nem despesa. */
+  const drawer = (from: string, to: string): Sheet => ({
+    name: 'Sangrias e reforços', header: ['Dia', 'Tipo', 'Motivo', 'Valor', 'Registrado por'], widths: [12, 12, 44, 14, 24],
+    rows: all<{ day: string; kind: 'in' | 'out'; reason: string; cents: number; author: string }>(`SELECT m.day, m.kind, m.reason, m.amount_cents cents, u.name author FROM cash_movements m JOIN users u ON u.id = m.user_id
+      WHERE m.voided_at IS NULL AND m.day BETWEEN ? AND ? ORDER BY m.day, m.id`, from, to).map((m) => [date(m.day), CASH_MOVEMENT_LABEL[m.kind], m.reason, money(m.kind === 'in' ? m.cents : -m.cents), m.author]),
+  });
+
   api.get('/admin/export', (c) => {
     const { from, to } = periodSchema.parse(c.req.query());
-    return c.body(workbook([summary, cash, sales, orders, closings].map((sheet) => sheet(from, to))), 200, {
+    return c.body(workbook([summary, cash, sales, orders, closings, drawer].map((sheet) => sheet(from, to))), 200, {
       'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       'Content-Disposition': `attachment; filename="bancada-${from}${to === from ? '' : `-a-${to}`}.xlsx"`,
     });

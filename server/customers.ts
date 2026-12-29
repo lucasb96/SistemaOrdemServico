@@ -18,6 +18,7 @@ export interface CustomerChoice { customerId?: number | undefined; customer?: z.
 
 export function createCustomers(db: DatabaseSync) {
   const { get, run } = queries(db);
+  /** Número do novo cadastro. */
   const insert = (v: z.infer<typeof customerSchema>) =>
     Number(run('INSERT INTO customers (name, phone, email, document, notes, created_at) VALUES (?, ?, ?, ?, ?, ?)',
       v.name, v.phone, v.email, v.document, v.notes, now()).lastInsertRowid);

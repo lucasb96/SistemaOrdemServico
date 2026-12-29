@@ -1,4 +1,4 @@
-import { CalendarClock, Plus, Search, Trash2, UserPlus } from 'lucide-react';
+import { CalendarClock, Percent, Plus, Search, Trash2, UserPlus } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
 import { addMonths, type Customer, MAX_SALE_INSTALLMENTS, METHOD_LABEL, type Method, METHODS, money, type Part, type Sale, shopPix, splitCents, totalCents, type UsedDevice, usedName } from '../../shared/domain.ts';
@@ -25,6 +25,8 @@ export function Sales() {
   const parts = useGet<Part[]>('/parts');
   const { shop, can } = useSession();
   const [later, setLater] = useState<Later | null>(null);
+  /** Desconto sobre a venda toda, em reais ou percentual. */
+  const [off, setOff] = useState<{ value: string; percent: boolean } | null>(null);
   const { busy, error, run } = useAction();
   const [rows, setRows] = useState<Row[]>([]);
   const [payments, setPayments] = useState<Payment[]>(START);
@@ -38,7 +40,11 @@ export function Sales() {
   const change = (key: number, patch: Partial<Row>) => setRows((all) => all.map((r) => (r.key === key ? { ...r, ...patch } : r)));
   const items = rows.filter((r) => r.description.trim() && /^[1-9]\d{0,3}$/.test(r.quantity) && parseMoney(r.price) !== null)
     .map((r) => ({ description: r.description, quantity: Number(r.quantity), unitCents: parseMoney(r.price)!, partId: r.partId, deviceId: r.deviceId }));
-  const total = totalCents(items);
+  const gross = totalCents(items);
+  const typedOff = off ? parseMoney(off.value.replace('%', '') || '0') : 0;
+  const discount = typedOff === null ? 0 : off?.percent ? Math.round((gross * Math.min(typedOff, 10_000)) / 10_000) : typedOff;
+  const wrongOff = typedOff === null || (gross > 0 && discount >= gross);
+  const total = Math.max(0, gross - discount);
   const credit = Math.min(exchange?.valueCents ?? 0, total);
   const due = total - credit;
   const refund = total ? (exchange?.valueCents ?? 0) - credit : 0;
@@ -50,7 +56,7 @@ export function Sales() {
   const count = Number(later?.count);
   const plan = later && rest > 0 && Number.isInteger(count) && count >= 1 && count <= MAX_SALE_INSTALLMENTS && later.first >= day ? splitCents(rest, count).map((amountCents, i) => ({ due: addMonths(later.first, i), amountCents })) : [];
   const missing = later && plan.length ? 0 : rest;
-  const ready = items.length === rows.length && total > 0;
+  const ready = items.length === rows.length && total > 0 && !wrongOff;
   const complete = ready && missing === 0 && (!later || (plan.length > 0 && plan.every((p) => p.amountCents > 0) && (customer !== null || identify))) && paid.every((p) => p.amountCents > 0);
   const pixCents = complete ? paid.find((p) => p.method === 'pix')?.amountCents : undefined;
   const pix = pixCents ? shopPix(shop, 'VENDA', pixCents) : null;
@@ -79,9 +85,9 @@ export function Sales() {
           const { warrantyDays, ...values } = formValues(e.currentTarget);
           if (reserved.length && !confirm(`${reserved.map((r) => r.description).join(', ')}: separado para uma ordem aprovada. Se vender, vai faltar para o conserto. Vender mesmo assim?`)) return;
           void run(async () => {
-            const { id } = await api<{ id: number }>('POST', '/sales', { payments: paid, installments: plan, items, useReserved: reserved.length > 0, warrantyDays: Number(warrantyDays), ...((customer || identify) && customerBody(customer, values)),
+            const { id } = await api<{ id: number }>('POST', '/sales', { payments: paid, installments: plan, items, discountCents: discount, useReserved: reserved.length > 0, warrantyDays: Number(warrantyDays), ...((customer || identify) && customerBody(customer, values)),
               ...(exchange && { exchange: { saleId: exchange.saleId, items: exchange.items, reason: exchange.reason, method: refund > 0 ? refundMethod : null } }) });
-            setRows([]); setPayments(START); setLater(null); setSold(id); setCustomer(null); setIdentify(false);
+            setRows([]); setPayments(START); setLater(null); setOff(null); setSold(id); setCustomer(null); setIdentify(false);
             if (exchange) void navigate('/vendas', { replace: true, state: null });
             await Promise.all([sales.reload(), parts.reload(), used.reload()]);
           }, exchange ? 'Troca registrada' : `Venda de ${money(total)} registrada`);
@@ -105,6 +111,11 @@ export function Sales() {
               <input aria-label="Valor unitário em reais" inputMode="decimal" placeholder="0,00" value={r.price} onChange={(e) => change(r.key, { price: e.target.value })} />
               <button type="button" className="icon-btn" aria-label={`Remover item ${i + 1}`} onClick={() => setRows((all) => all.filter((x) => x.key !== r.key))}><Trash2 aria-hidden /></button>
             </div>))}</div> : <p className="muted">Escolha um produto do estoque ou adicione um item avulso. Cadastre capinhas, películas e carregadores em Peças.</p>}
+          {off && <div className="stack tight"><div className="pay-row off-row"><div className="field"><label htmlFor="off">Desconto</label><input id="off" inputMode="decimal" autoFocus placeholder={off.percent ? '10' : '0,00'} value={off.value} onChange={(e) => setOff({ ...off, value: e.target.value })} /></div>
+            <select aria-label="Desconto em" value={off.percent ? 'percent' : 'cents'} onChange={(e) => setOff({ value: '', percent: e.target.value === 'percent' })}><option value="cents">Em reais</option><option value="percent">Em %</option></select>
+            <button type="button" className="icon-btn" aria-label="Tirar desconto" onClick={() => setOff(null)}><Trash2 aria-hidden /></button></div>
+            {wrongOff && rows.length > 0 ? <p className="field-error" role="status">Confira o desconto. Ele precisa ser menor que a venda.</p> : discount > 0 && <p className="muted">{money(gross)} menos {money(discount)}.</p>}</div>}
+          {!off && can('discount') && gross > 0 && <div><button type="button" className="btn quiet" onClick={() => setOff({ value: '', percent: false })}><Percent aria-hidden />Dar desconto</button></div>}
           <div className="split"><h3>Total</h3><strong className="total">{money(total)}</strong></div>
           {exchange && total > 0 && <dl className="sums"><div><dt>Crédito da troca</dt><dd>{money(credit)}</dd></div><div><dt>{refund ? 'Devolver ao cliente' : 'Falta pagar'}</dt><dd>{money(refund || due)}</dd></div></dl>}
           {refund > 0 && <div className="field half"><label htmlFor="refund-method">Devolver em</label><MethodSelect id="refund-method" value={refundMethod} onChange={(e) => setRefundMethod(e.target.value as Method)} /></div>}

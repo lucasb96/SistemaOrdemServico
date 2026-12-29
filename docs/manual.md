@@ -1,16 +1,19 @@
 # Manual do Bancada
 
-Para quem trabalha na loja: atendimento, técnicos e administração. Vale para a versão 0.7.0. As imagens usam dados fictícios.
+Para quem trabalha na loja: atendimento, técnicos e administração. Vale para a versão 0.8.0. As imagens usam dados fictícios.
 
 - [Primeiros passos](#primeiros-passos)
 - [Quem pode fazer o quê](#quem-pode-fazer-o-quê)
+- [Orçamento rápido](#orçamento-rápido)
 - [Do recebimento à entrega](#do-recebimento-à-entrega)
+- [Fora da loja](#fora-da-loja)
 - [O que o cliente vê](#o-que-o-cliente-vê)
 - [Busca geral](#busca-geral)
 - [Painel do dia](#painel-do-dia)
 - [Avisos de hoje](#avisos-de-hoje)
 - [Agenda da bancada](#agenda-da-bancada)
 - [A receber](#a-receber)
+- [Empresas com fatura](#empresas-com-fatura)
 - [Aparelhos esquecidos](#aparelhos-esquecidos)
 - [Contas a pagar](#contas-a-pagar)
 - [Clientes repetidos](#clientes-repetidos)
@@ -82,25 +85,40 @@ Há três tipos de acesso:
 - **Técnico:** atende, conserta e pode ser o responsável por ordens.
 - **Atendente:** atende e vende, mas não aparece como responsável nem na agenda.
 
-Técnicos e atendentes sempre podem abrir e acompanhar ordens, cadastrar clientes, vender, receber pagamentos, ver a agenda, o estoque e a lista de compras, e trocar a própria senha.
+Técnicos e atendentes sempre podem abrir e acompanhar ordens, cadastrar clientes, vender, receber pagamentos, ver a agenda, o estoque e a lista de compras, anotar orçamentos rápidos, enviar aparelhos para outra oficina, emprestar reservas e trocar a própria senha.
 
 O resto é marcado pessoa por pessoa, em **Funcionários**:
 
 | Permissão | Técnico novo | Atendente novo |
 |---|:---:|:---:|
 | Devolver dinheiro, estornar e cancelar vendas (inclui trocas) | Não | Não |
-| Vender abaixo do preço cadastrado | Não | Sim |
-| Vender a prazo, com parcelas | Não | Não |
+| Dar desconto e vender abaixo do preço | Não | Sim |
+| Vender a prazo e fechar faturas de empresas | Não | Não |
 | Mudar preços, custos e serviços prontos | Não | Não |
-| Dar entrada, contar e ajustar o estoque | Sim | Não |
+| Dar entrada, contar e ajustar o estoque (inclui peças com defeito) | Sim | Não |
 | Comprar aparelhos usados | Não | Não |
 | Ver e fechar o caixa, com as despesas | Não | Não |
+
+**Desconto máximo em %** aparece para quem pode dar desconto e vale para cada ordem e cada venda. Na venda, conta tanto o desconto à parte quanto o preço reduzido. Todos começam com 100, que é sem limite: mude quem precisar. Administradores não têm limite.
 
 Importar a nota do fornecedor exige as permissões de estoque e de preços, porque a nota muda os custos.
 
 Só administradores veem contas a pagar, relatórios, metas, planilha, comissões, funcionários e ajustes da loja, reabrem o caixa, juntam cadastros, importam planilhas, atendem pedidos de privacidade e excluem fotos de ordens encerradas.
 
 > Quem já era técnico antes da versão 0.6.0 continua com o que podia fazer. Confira cada pessoa em **Funcionários** e desmarque o que não quiser liberar.
+
+## Orçamento rápido
+
+![Orçamento rápido](imagens/orcamento-rapido.png)
+
+Para quem só perguntou o preço, no balcão ou pelo WhatsApp, e ainda não deixou o aparelho.
+
+1. Clique em **Anotar preço** e preencha nome, telefone, aparelho, serviço e preço. **Serviço pronto** preenche o serviço e o preço, com a peça.
+2. **Enviar preço** abre o WhatsApp com a mensagem escrita.
+3. Se a pessoa não voltar em 2 dias, ela aparece uma vez em [Avisos de hoje](#avisos-de-hoje).
+4. Quando ela trouxer o aparelho, use **Abrir ordem**. Os dados já vêm preenchidos. Se desistir, use **Não quis** e anote o motivo.
+
+O alto da tela mostra quantos preços passados nos últimos 90 dias viraram ordem.
 
 ## Do recebimento à entrega
 
@@ -138,6 +156,12 @@ Na ordem aberta:
 Para mudar um orçamento já liberado, use **Reabrir orçamento**. O cliente precisa aprovar de novo.
 
 **Validade:** ao liberar, o orçamento ganha um prazo, que aparece para o cliente. Depois do vencimento, o link não aceita mais a resposta e o Painel avisa. Confira os preços e use **Renovar prazo**, ou reabra o orçamento para corrigi-los. **Avisar** já traz uma mensagem própria para orçamento vencido. A loja ainda pode registrar a resposta do cliente depois do prazo.
+
+#### Dar desconto
+
+Depois de salvar os itens, clique em **Dar desconto** e informe em reais ou em percentual. O desconto aparece separado para o cliente, na ordem impressa e nos relatórios. O percentual acompanha o total se o cliente mudar as opções.
+
+Depois que o cliente vê o orçamento, o desconto só pode aumentar. Se passar do seu limite, peça a um administrador.
 
 #### Dar opções ao cliente
 
@@ -204,11 +228,53 @@ Para Pix, abra **Mostrar Pix para o cliente pagar aqui**. O QR Code já vem com 
 
 A garantia começa na entrega. Se o aparelho voltar dentro do prazo, abra a ordem original e use **Acionar garantia**. O sistema cria uma nova ordem ligada à primeira.
 
+Se foi a peça que falhou, cobre a troca do fornecedor. Veja [Fora da loja](#fora-da-loja).
+
 ### Encontrar uma ordem
 
 ![Lista de ordens](ordens.png)
 
 Em **Ordens**, busque por número, cliente, marca, modelo, número de série ou telefone (pelo menos 4 dígitos). Os botões acima da lista filtram por situação, e **Só as minhas** mostra as ordens em que você é o responsável.
+
+## Fora da loja
+
+![Aparelhos em outra oficina](imagens/fora.png)
+
+Reúne tudo o que saiu e precisa voltar. Os três casos são registrados na ordem, no quadro **Fora da loja**, e acompanhados nesta tela. O cliente não vê nada disso no link.
+
+### Outra oficina
+
+Para serviços que a loja manda fazer fora, como reparo de placa.
+
+1. Na ordem, clique em **Enviar para outra oficina** e informe a oficina, o serviço, o valor combinado e quando deve voltar.
+2. **Perguntar** abre o WhatsApp da oficina. Se o prazo passar, o Painel avisa.
+3. Quando o aparelho voltar, clique em **Voltou** e confirme o valor final.
+4. **Pagar** lança a despesa no caixa de hoje. Exige a permissão do caixa. Não lance de novo no Caixa.
+
+O custo entra no lucro quando a ordem é entregue, e não outra vez quando a oficina é paga.
+
+### Aparelho reserva
+
+![Aparelhos reserva](imagens/reservas.png)
+
+Para emprestar um aparelho da loja durante o conserto.
+
+1. Em **Fora da loja > Aparelhos reserva**, cadastre os aparelhos que a loja empresta.
+2. Na ordem do cliente, use **Emprestar reserva**. Anote o estado, os acessórios e a data de devolução.
+3. Em **Termo e assinatura**, o cliente assina na tela, ou imprima o termo para assinar no papel.
+4. Na devolução, clique em **Devolveu** e anote como voltou.
+
+Se a data passar, ou se o aparelho do cliente já tiver sido entregue, o empréstimo aparece em Avisos.
+
+### Peça com defeito
+
+Para cobrar do fornecedor a peça que veio ruim. Exige a permissão de estoque.
+
+- **Na ordem:** escolha se a peça já foi usada no conserto ou se sai do estoque agora.
+- **Na devolução de uma venda:** o produto marcado como **com defeito** entra na lista sozinho.
+- **Peça da prateleira:** registre pela própria tela, em **Peças com defeito**.
+
+**Pedir troca no WhatsApp** escreve a mensagem ao fornecedor. Quando ele responder, use **Fornecedor respondeu**: a troca devolve a peça ao estoque, e o crédito fica registrado com o valor. O crédito não entra no caixa, porque costuma ser abatido na próxima compra.
 
 ## O que o cliente vê
 
@@ -240,6 +306,7 @@ Tecle **Ctrl+K** em qualquer tela, ou clique em **Buscar**. Um campo só encontr
 - **Esquecidas:** aparelhos prontos há 30 dias ou mais.
 - **A receber:** total que os clientes devem por aparelhos já entregues.
 - **A pagar:** contas vencidas ou que vencem em até 3 dias. Só administradores veem.
+- **Fora da loja:** aparelhos em outra oficina e reservas emprestados. Fica em vermelho quando algum passou da data.
 - **Peças para repor:** chegaram à quantidade de aviso.
 
 O botão **Avisar** abre o WhatsApp do cliente com a mensagem pronta.
@@ -257,6 +324,9 @@ Reúne quem precisa de uma mensagem agora. **Avisar** abre o WhatsApp com o text
 | Orçamento vencido | Quando o prazo acaba | 7 dias |
 | Parcela de venda a prazo | No vencimento | 3 dias |
 | Pagamento em aberto | No dia seguinte à entrega | 7 dias |
+| Fatura de empresa | Quando a fatura é fechada, e de novo no vencimento | 7 dias |
+| Aparelho reserva | Quando a data passa ou o conserto é entregue | 3 dias |
+| Orçamento rápido | 2 dias depois do preço passado | Não volta |
 | Aparelho esquecido na loja | Pronto há 30 dias | 7 dias |
 | Pós-venda | De 3 a 15 dias depois da entrega | Não volta |
 
@@ -281,6 +351,22 @@ Lista os aparelhos já entregues com saldo em aberto, dos mais antigos para os m
 As parcelas de [vendas a prazo](#venda-a-prazo) também aparecem aqui, separadas entre vencidas e próximas.
 
 Se um cliente pagou mais do que devia, como o sinal de uma ordem cancelada, ele aparece em **A devolver aos clientes**.
+
+## Empresas com fatura
+
+![Empresas](imagens/empresas.png)
+
+Para clientes que mandam vários aparelhos e pagam tudo de uma vez. Configurar e fechar faturas exige a permissão de vender a prazo.
+
+1. No cadastro do cliente, em **Cobrança por fatura**, marque a opção e informe em quantos dias a fatura vence.
+2. Abra e entregue as ordens normalmente, sem receber na entrega. Elas ficam esperando em **Empresas** e não aparecem como dívida em A receber.
+3. Em **Empresas**, escolha até que dia de entrega quer cobrar, confira as ordens e clique em **Fechar fatura**.
+4. **Enviar no WhatsApp** manda o resumo com o Pix. **Imprimir** gera a fatura com o QR Code, que também pode ser salva em PDF.
+5. Quando a empresa pagar, abra a fatura e use **Registrar pagamento**. O valor pode ser parcial, e as ordens mais antigas são quitadas primeiro.
+
+![Fatura](imagens/fatura.png)
+
+**Cancelar fatura** devolve as ordens para a próxima. Se já houver pagamento, estorne antes, no mesmo dia. A fatura não é nota fiscal.
 
 ## Aparelhos esquecidos
 
@@ -313,7 +399,7 @@ Escolha o cadastro que fica e clique em **Juntar ao que fica** no outro. As orde
 Para vender capinha, película ou carregador sem abrir ordem:
 
 1. Passe o leitor no código de barras, escolha um **Produto do estoque** ou adicione um **Item avulso**. Um celular usado à venda aparece em **Aparelho usado**.
-2. Ajuste a quantidade e o preço. Para dar desconto, mude o preço. Isso exige permissão.
+2. Ajuste a quantidade e o preço. Para baixar o total, use **Dar desconto**, em reais ou percentual. Dar desconto e reduzir o preço exigem permissão.
 3. Escolha a forma de pagamento. No Pix, o QR Code aparece na hora. No crédito, informe em quantas vezes, para o sistema usar a taxa certa. Se o cliente pagar de duas formas ou mais, use **Dividir pagamento** e informe o valor de cada uma.
 4. Se quiser, use **Identificar cliente**. Assim a venda aparece no cadastro dele, e fica fácil encontrá-la depois.
 5. Confira a **Garantia em dias**.
@@ -351,7 +437,7 @@ Quando o cliente pagar, abra a venda e use **Receber** na parcela. Dá para rece
 
 ## Trocas e devoluções
 
-Abra a venda e clique em **Trocar ou devolver**. Informe quantos produtos voltam e, para peças do estoque, se cada um **volta ao estoque** ou está **com defeito**. Depois escolha:
+Abra a venda e clique em **Trocar ou devolver**. Informe quantos produtos voltam e, para peças do estoque, se cada um **volta ao estoque** ou está **com defeito**. O que tem defeito vai para [Fora da loja](#peça-com-defeito), para acertar com o fornecedor. O valor devolvido já desconta o abatimento dado na venda. Depois escolha:
 
 - **Trocar por outro produto:** o valor vira crédito em uma venda nova. Se o produto novo custar mais, o cliente paga a diferença. Se custar menos, o sistema mostra quanto devolver.
 - **Devolver:** o dinheiro sai do caixa de hoje, na forma escolhida.
@@ -391,6 +477,8 @@ Cadastre tanto as peças de conserto quanto os produtos do balcão. Em **Abrir**
 Serve qualquer leitor USB que funcione como teclado e tecle Enter no fim, que é o ajuste comum de fábrica. Sem leitor, digite o código e tecle Enter.
 
 Para preparar, abra cada peça, clique em **Código** e passe o leitor. Duas peças em uso não podem ter o mesmo código.
+
+Peças sem código de fábrica podem receber um código da loja. Veja [Etiquetas de produtos](#etiquetas-de-produtos).
 
 Quando chegar uma compra:
 
@@ -439,7 +527,9 @@ Para trazer o cadastro de outro sistema. Só administradores.
 - Peças que já existem ficam de fora, ou só têm o custo, o preço e o fornecedor atualizados, se você marcar essa opção. A quantidade delas não muda.
 - Cada importação aceita até 5.000 linhas.
 
-Não há botão para desfazer. Faça uma cópia em **Ajustes > Backup** antes de importar.
+### Desfazer uma importação
+
+A mesma tela lista as **Importações anteriores**. **Desfazer** apaga os clientes ou as peças que a planilha trouxe e volta os preços e custos que ela mudou. O que já foi usado em uma ordem ou venda, ou alterado depois, fica como está, e o sistema diz quantos foram mantidos. Importações feitas antes da versão 0.8.0 não podem ser desfeitas.
 
 ## Lista de compras
 
@@ -467,6 +557,8 @@ Para administradores e para quem tem a permissão do caixa. Mostra, por dia, o q
 
 **Despesas** têm cinco tipos: compra de peças, aluguel e contas, salários e comissões, retirada do dono e outras. A compra e o conserto de aparelhos usados são lançados pela tela **Usados**.
 
+**Sangria e reforço** são o dinheiro que sai da gaveta para o banco ou o cofre e o que entra como troco. Eles mudam o valor esperado na gaveta, mas não contam como despesa nem mexem no lucro. Só podem ser lançados no próprio dia. Uma retirada do dono para uso pessoal continua sendo despesa.
+
 Para **fechar o caixa** no fim do dia:
 
 1. Informe o troco inicial e conte o dinheiro da gaveta.
@@ -475,7 +567,7 @@ Para **fechar o caixa** no fim do dia:
 
 ### Planilha para o contador
 
-**Exportar para Excel**, no Caixa, baixa a planilha daquele dia. Nos Relatórios, a do período escolhido. O arquivo vai para a pasta Downloads do Windows. Ela tem cinco abas: resumo, caixa, vendas, ordens entregues e fechamentos. Lançamentos estornados e cancelados ficam de fora, para as somas baterem.
+**Exportar para Excel**, no Caixa, baixa a planilha daquele dia. Nos Relatórios, a do período escolhido. O arquivo vai para a pasta Downloads do Windows. Ela tem seis abas: resumo, caixa, vendas, ordens entregues, fechamentos, e sangrias e reforços. Lançamentos estornados e cancelados ficam de fora, para as somas baterem.
 
 A planilha traz nome e CPF ou CNPJ dos clientes. Envie só a quem precisa.
 
@@ -487,14 +579,14 @@ Só para administradores. Escolha o período no alto da tela.
 
 | Quadro | Como é calculado |
 |---|---|
-| **Lucro do período** | Ordens entregues, taxas de diagnóstico e vendas, menos o custo das peças usadas, a taxa da maquininha e as despesas da loja |
+| **Lucro do período** | Ordens entregues, taxas de diagnóstico e vendas, menos os descontos, o custo das peças usadas e dos serviços de outras oficinas, a taxa da maquininha e as despesas da loja |
 | **Dinheiro que entrou e saiu** | Tudo o que foi recebido, menos a taxa da maquininha e todas as despesas |
 
 Os dois números são diferentes de propósito. No lucro, a compra de peças não entra, porque a peça conta pelo custo quando é usada ou vendida. A retirada do dono também não, porque é uso do lucro. Já um sinal recebido hoje aparece no dinheiro que entrou, mas só vira lucro quando a ordem é entregue.
 
 A taxa da maquininha é gravada em cada recebimento com cartão. Mudar o percentual só vale para os próximos.
 
-O relatório também mostra recebimentos por forma, orçamentos aprovados e recusados, tempo médio até a entrega, garantias acionadas e, por técnico, as entregas e a comissão.
+O relatório também mostra recebimentos por forma, orçamentos aprovados e recusados, tempo médio até a entrega, garantias acionadas, descontos dados por funcionário e, por técnico, as entregas e a comissão.
 
 ### Metas e mês anterior
 
@@ -507,6 +599,20 @@ No mês em andamento, a comparação usa o mesmo número de dias do mês anterio
 ![O que dá mais lucro](imagens/lucro.png)
 
 Em **Relatórios > O que dá mais lucro**, veja os serviços, as peças e as marcas que mais deixaram dinheiro no período, já sem o custo das peças. **Paradas no estoque** lista o que não tem saída há 90 dias ou mais e quanto dinheiro está preso ali.
+
+### Tempo de conserto
+
+![Tempo de conserto](imagens/tempo.png)
+
+Em **Relatórios > Tempo de conserto**, veja quanto as ordens entregues no período ficaram em cada etapa e onde mais demoram. **Prazo para prometer** é o número de dias em que 8 de cada 10 aparelhos ficaram prontos, no total e por tipo. A tela também lista as ordens paradas há mais tempo na mesma situação.
+
+Com poucas ordens, os números ainda variam bastante.
+
+### Retornos em garantia
+
+![Retornos em garantia](imagens/garantia.png)
+
+Em **Relatórios > Retornos em garantia**, veja quanto a loja gastou para refazer consertos: peças pelo custo e serviços de outras oficinas, menos o que os fornecedores devolveram. O retorno conta para o técnico que fez o primeiro conserto, não para quem refez. O tempo do técnico não entra na conta.
 
 ## Funcionários e comissão
 
@@ -547,6 +653,9 @@ Em **Ajustes > Mensagens**, mude os textos do jeito da sua loja. As palavras ent
 | `{valor}` | Valor em aberto. Só nos textos de cobrança e de parcela |
 | `{dias}` | Há quantos dias o aparelho está pronto. Só no texto de aparelho esquecido |
 | `{validade}` | Data em que o orçamento venceu. Só no texto de orçamento vencido |
+| `{reserva}` | Aparelho emprestado. Só no texto de devolução do reserva |
+
+Os textos de orçamento rápido, parcela e fatura usam palavras próprias, que aparecem abaixo de cada um.
 
 Em **Link para avaliar a loja**, cole o endereço de avaliação do Google, que vai no fim da mensagem de pós-venda. Para desfazer uma mudança, use **Voltar ao texto original**.
 
@@ -584,6 +693,19 @@ Com o acesso ligado, os celulares da equipe abrem o sistema para tirar fotos, co
 > Use só no Wi-Fi da equipe, nunca no dos clientes. A conexão dentro da loja não é criptografada.
 
 Ao imprimir a etiqueta, escolha 60 × 40 mm, 50 × 30 mm ou folha comum. Sem o acesso ligado, ela sai sem QR Code. O QR Code abre a área interna e pede login, então o cliente não consegue usá-lo.
+
+### Etiquetas de produtos
+
+![Etiquetas de produtos](imagens/etiquetas-produto.png)
+
+Para colar nas peças e nos produtos do balcão, com nome, preço e código de barras.
+
+1. Em **Peças**, clique em **Etiquetas** e escolha o tamanho: 60 × 40, 50 × 30 ou 40 × 25 mm, ou folha A4 com 21 etiquetas.
+2. Informe quantas quer de cada produto. **Uma por unidade em estoque** preenche tudo.
+3. Se um produto não tiver código, clique em **Criar código**. O código da loja funciona na venda, na entrada e na contagem.
+4. Na folha A4 já começada, informe quantas etiquetas foram usadas, para não desperdiçar o resto.
+
+Imprima com margens **Nenhuma** e escala de 100%. Teste uma etiqueta com o seu leitor antes de imprimir muitas. Códigos com letras e muito longos podem não caber na etiqueta menor, e a tela avisa.
 
 ## Backup e restauração
 
@@ -623,6 +745,8 @@ A senha de um aparelho já entregue pode continuar nas cópias antigas até elas
 | A planilha não é aceita | Salve no Excel como .xlsx. Arquivos .xls antigos não são lidos |
 | "Seu acesso não permite" | Peça a um administrador para liberar a permissão em **Funcionários** |
 | O cliente não consegue aprovar | O orçamento venceu. Use **Renovar prazo** na ordem |
+| "O desconto é de…, e o seu limite é de…" | Peça a um administrador para dar o desconto ou aumentar o seu limite em **Funcionários** |
+| O leitor não lê a etiqueta do produto | Imprima com escala de 100% e margens **Nenhuma**. Se continuar, use uma etiqueta maior |
 | O recibo sai pequeno ou com sobra de papel | Na impressão, escolha o papel da bobina, margens **Nenhuma** e escala de 100% |
 | Não consigo fazer a segunda cópia | Conecte o pendrive ou confira se a pasta ainda existe |
 

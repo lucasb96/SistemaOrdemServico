@@ -1,8 +1,8 @@
 import { Download } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useState } from 'react';
-import { Link } from 'react-router';
-import { type CashDay, cashTotals, countsAsCost, EXPENSE_KINDS, EXPENSE_LABEL, MANUAL_EXPENSE_KINDS, type Method, METHOD_LABEL, METHODS, methodText, money, type Report, reportTotals } from '../../shared/domain.ts';
+import { Link, useSearchParams } from 'react-router';
+import { CASH_MOVEMENT_LABEL, type CashDay, cashTotals, countsAsCost, EXPENSE_KINDS, EXPENSE_LABEL, MANUAL_EXPENSE_KINDS, type Method, METHOD_LABEL, METHODS, methodText, money, movedCents, type Report, reportTotals } from '../../shared/domain.ts';
 import { useSession } from '../App.tsx';
 import { api, downloadSheet, formatDate, formatDateTime, formValues, osNumber, readMoney, today, useAction, useGet } from '../lib.ts';
 import { Alert, Field, Loading, PageHead } from '../ui.tsx';
@@ -20,6 +20,15 @@ function Export({ from, to }: { from: string; to: string }) {
   const [done, setDone] = useState(false);
   return <><button className="btn end" disabled={busy} onClick={() => { setDone(false); void run(async () => { await downloadSheet(from, to); setDone(true); }); }}><Download aria-hidden />Exportar para Excel</button><span className="muted end" role="status">{done && 'Salva na pasta Downloads'}</span><Alert error={error} /></>;
 }
+
+export interface Range { from: string; to: string }
+/** Período escolhido. Os relatórios passam o deles um para o outro pelo endereço. */
+export function useRange() {
+  const [params] = useSearchParams();
+  return useState<Range>({ from: params.get('de') ?? `${today().slice(0, 8)}01`, to: params.get('ate') ?? today() });
+}
+export const RangeFields = ({ range, onChange }: { range: Range; onChange: (r: Range) => void }) => (['from', 'to'] as const).map((k) => (
+  <div className="field" key={k}><label htmlFor={k}>{k === 'from' ? 'De' : 'Até'}</label><input id={k} type="date" value={range[k]} onChange={(e) => e.target.value && onChange({ ...range, [k]: e.target.value })} /></div>));
 
 function CashPage() {
   const [day, setDay] = useState(today);
@@ -48,7 +57,8 @@ function CashPage() {
             <table className="lines"><thead><tr><th>Forma</th><th className="num">Entrou</th><th className="num">Saiu</th></tr></thead>
               <tbody>{METHODS.map((m) => <tr key={m}><td>{METHOD_LABEL[m]}</td><td className="num">{money(sum(m).received)}</td><td className="num">{money(sum(m).spent)}</td></tr>)}</tbody>
               <tfoot><tr><th scope="row">Saldo</th><td className="num" colSpan={2}>{money(sum().balance)}</td></tr></tfoot></table></section>
-          <Closing key={day} data={data} cash={sum('cash').balance} onChange={setData} />
+          {(day === today() || data.movements.length > 0) && <Drawer key={`g${day}`} data={data} onChange={setData} />}
+          <Closing key={day} data={data} cash={sum('cash').balance + movedCents(data.movements)} onChange={setData} />
         </div>
       </div>}
     </>
@@ -76,8 +86,35 @@ function Expenses({ data, onChange }: { data: CashDay; onChange: (d: CashDay) =>
       </form>}
       {data.expenses.length ? <ul className="team">{data.expenses.map((x) => (
         <li key={x.id} className={x.voided ? 'voided' : undefined}><div><strong>{money(x.amountCents)}</strong> {x.description}<small>{EXPENSE_LABEL[x.kind]}, {METHOD_LABEL[x.method]}, {x.author}{x.voided && ', cancelada'}</small></div>
-          {!x.voided && !data.closing && x.kind !== 'devices' && <button className="btn" disabled={busy} aria-label={`Cancelar despesa ${x.description}`} onClick={() => { if (confirm('Cancelar esta despesa?')) void run(async () => onChange(await api('POST', `${path}/${x.id}/void`)), 'Despesa cancelada'); }}>Cancelar</button>}</li>
+          {!x.voided && !data.closing && x.kind !== 'devices' && x.kind !== 'outsourcing' && <button className="btn" disabled={busy} aria-label={`Cancelar despesa ${x.description}`} onClick={() => { if (confirm('Cancelar esta despesa?')) void run(async () => onChange(await api('POST', `${path}/${x.id}/void`)), 'Despesa cancelada'); }}>Cancelar</button>}</li>
       ))}</ul> : !open && <p className="muted">Nenhuma despesa neste dia.</p>}
+      <Alert error={error} />
+    </section>
+  );
+}
+
+/** Dinheiro que entra ou sai da gaveta sem ser venda nem despesa. */
+function Drawer({ data, onChange }: { data: CashDay; onChange: (d: CashDay) => void }) {
+  const { busy, error, run } = useAction();
+  const [kind, setKind] = useState<'in' | 'out' | null>(null);
+  const path = `/admin/cash/${data.day}/movements`;
+  const open = !data.closing && data.day === today();
+  return (
+    <section className="card stack"><h2>Sangria e reforço</h2>
+      <p className="muted">Dinheiro que sai para o banco ou entra como troco. Muda a gaveta, mas não conta como despesa.</p>
+      {data.movements.length > 0 && <ul className="team">{data.movements.map((m) => (
+        <li key={m.id} className={m.voided ? 'voided' : undefined}><div><strong>{m.kind === 'out' && '− '}{money(m.amountCents)}</strong> {m.reason}<small>{CASH_MOVEMENT_LABEL[m.kind]}, {formatDateTime(m.createdAt)}, {m.author}{m.voided && ', cancelado'}</small></div>
+          {!m.voided && !data.closing && <button className="btn" disabled={busy} aria-label={`Cancelar ${CASH_MOVEMENT_LABEL[m.kind].toLowerCase()} de ${money(m.amountCents)}`} onClick={() => { if (confirm('Cancelar este lançamento?')) void run(async () => onChange(await api('POST', `${path}/${m.id}/void`)), 'Lançamento cancelado'); }}>Cancelar</button>}</li>))}</ul>}
+      {open && !kind && <div className="actions"><button className="btn" onClick={() => setKind('out')}>Registrar sangria</button><button className="btn" onClick={() => setKind('in')}>Registrar reforço</button></div>}
+      {open && kind && <form className="stack" onSubmit={(e) => {
+        e.preventDefault();
+        const values = formValues(e.currentTarget);
+        void run(async () => { onChange(await api('POST', path, { kind, reason: values.reason, amountCents: readMoney(values, 'amountCents') })); setKind(null); }, `${CASH_MOVEMENT_LABEL[kind]} registrad${kind === 'in' ? 'o' : 'a'}`);
+      }}>
+        <Field label={`${CASH_MOVEMENT_LABEL[kind]} em reais`} name="amountCents" inputMode="decimal" required autoFocus placeholder="0,00" error={error} />
+        <Field label="Motivo" name="reason" required maxLength={200} placeholder={kind === 'out' ? 'Depósito no banco' : 'Troco'} error={error} />
+        <div className="actions"><button className="btn primary" disabled={busy}>Salvar</button><button type="button" className="btn" onClick={() => setKind(null)}>Descartar</button></div>
+      </form>}
       <Alert error={error} />
     </section>
   );
@@ -111,7 +148,7 @@ function Closing({ data, cash, onChange }: { data: CashDay; cash: number; onChan
       void run(async () => onChange(await api('POST', path, { openingCents: readMoney(values, 'openingCents'), countedCents: readMoney(values, 'countedCents'), note: values.note })), 'Caixa fechado');
     }}>
       <h2>Fechar o caixa</h2>
-      <p className="muted">Saldo em dinheiro no dia: {money(cash)}. Depois de fechar, este dia não aceita novos lançamentos.</p>
+      <p className="muted">Saldo em dinheiro no dia: {money(cash)}{data.movements.some((m) => !m.voided) && ', já com sangrias e reforços'}. Depois de fechar, este dia não aceita novos lançamentos.</p>
       <Field label="Troco inicial em reais" name="openingCents" inputMode="decimal" required defaultValue="0,00" error={error} />
       <Field label="Dinheiro contado na gaveta" name="countedCents" inputMode="decimal" required placeholder="0,00" error={error} />
       <Field label="Observação" name="note" maxLength={500} error={error} />
@@ -125,23 +162,23 @@ function Closing({ data, cash, onChange }: { data: CashDay; cash: number; onChan
 const minus = (cents: number) => money(cents ? -cents : 0);
 
 function ReportsPage() {
-  const [range, setRange] = useState({ from: `${today().slice(0, 8)}01`, to: today() });
+  const [range, setRange] = useRange();
+  const query = `?de=${range.from}&ate=${range.to}`;
   const { data: r, error, loading, reload } = useGet<Report>(`/admin/reports?from=${range.from}&to=${range.to}`);
   const decided = r ? r.approved + r.rejected : 0;
   const totals = r && reportTotals(r);
   const Row = ({ label, children }: { label: string; children: ReactNode }) => <tr><td>{label}</td><td className="num">{children}</td></tr>;
   return (
     <>
-      <PageHead title="Relatórios" subtitle="Resultado do período escolhido.">{(['from', 'to'] as const).map((k) => (
-        <div className="field" key={k}><label htmlFor={k}>{k === 'from' ? 'De' : 'Até'}</label><input id={k} type="date" value={range[k]} onChange={(e) => e.target.value && setRange({ ...range, [k]: e.target.value })} /></div>
-      ))}<Export {...range} /><Link className="btn end" to={`/relatorios/lucro?de=${range.from}&ate=${range.to}`}>O que dá mais lucro</Link></PageHead>
+      <PageHead title="Relatórios" subtitle="Resultado do período escolhido."><RangeFields range={range} onChange={setRange} /><Export {...range} /></PageHead>
+      <nav className="actions" aria-label="Outros relatórios"><Link className="btn" to={`/relatorios/lucro${query}`}>O que dá mais lucro</Link><Link className="btn" to={`/relatorios/tempo${query}`}>Tempo de conserto</Link><Link className="btn" to={`/relatorios/garantia${query}`}>Retornos em garantia</Link></nav>
       <GoalCard />
       {!r || !totals ? <Loading error={error} retry={reload} /> : <div className="reports" aria-busy={loading}>
         <section className="card stack"><h2>Lucro do período</h2>
           <table className="lines"><tbody><Row label="Ordens entregues e taxas de diagnóstico">{money(r.billedCents + r.feesCents)}</Row><Row label="Vendas de balcão, menos devoluções">{money(r.salesCents)}</Row>
-            <Row label="Custo das peças usadas e vendidas">{minus(r.partsCostCents + r.salesCostCents)}</Row><Row label="Taxa da maquininha">{minus(r.cardFeesCents)}</Row>{EXPENSE_KINDS.filter(countsAsCost).map((k) => <Row key={k} label={EXPENSE_LABEL[k]}>{minus(totals.expense(k))}</Row>)}</tbody>
+            <Row label="Custo das peças usadas e vendidas">{minus(r.partsCostCents + r.salesCostCents)}</Row><Row label="Taxa da maquininha">{minus(r.cardFeesCents)}</Row>{r.outsourcedCents > 0 && <Row label="Serviço de outras oficinas">{minus(r.outsourcedCents)}</Row>}{r.defectCents > 0 && <Row label="Peças perdidas por defeito">{minus(r.defectCents)}</Row>}{r.recoveredCents > 0 && <Row label="Recuperado com fornecedores">{money(r.recoveredCents)}</Row>}{EXPENSE_KINDS.filter(countsAsCost).map((k) => <Row key={k} label={EXPENSE_LABEL[k]}>{minus(totals.expense(k))}</Row>)}</tbody>
             <tfoot><Row label={totals.profit < 0 ? 'Prejuízo' : 'Lucro'}>{money(Math.abs(totals.profit))}</Row></tfoot></table>
-          <p className="muted">Compra de peças, compra de usados e retirada do dono não entram aqui: peças e aparelhos contam pelo custo quando são usados ou vendidos, e a retirada é uso do lucro. A taxa da maquininha vale para os cartões recebidos no período, com o percentual de Ajustes.</p></section>
+          <p className="muted">Compra de peças, compra de usados, pagamento de outras oficinas e retirada do dono não entram aqui: peças e aparelhos contam pelo custo quando são usados ou vendidos, o serviço de outra oficina conta quando o aparelho volta, e a retirada é uso do lucro. A taxa da maquininha vale para os cartões recebidos no período, com o percentual de Ajustes.</p></section>
         <section className="card stack"><h2>Dinheiro que entrou e saiu</h2>
           <table className="lines"><tbody><Row label="Recebido">{money(totals.received)}</Row><Row label="Taxa da maquininha">{minus(r.cardFeesCents)}</Row>{EXPENSE_KINDS.map((k) => <Row key={k} label={EXPENSE_LABEL[k]}>{minus(totals.expense(k))}</Row>)}</tbody>
             <tfoot><Row label="Saldo">{money(totals.balance)}</Row></tfoot></table></section>
@@ -154,6 +191,9 @@ function ReportsPage() {
         <section className="card stack"><h2>Atendimento</h2>
           <table className="lines"><tbody><Row label="Vendas de balcão">{r.sales}</Row><Row label="Ordens abertas">{r.opened}</Row><Row label="Tempo médio até a entrega">{r.averageDays === null ? 'Sem entregas' : `${r.averageDays.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} ${Math.abs(r.averageDays) === 1 ? 'dia' : 'dias'}`}</Row>
             <Row label="Orçamentos aprovados">{r.approved}</Row><Row label="Orçamentos recusados">{r.rejected}{decided > 0 && ` (${Math.round((r.rejected / decided) * 100)}%)`}</Row><Row label="Garantias acionadas">{r.warranties}</Row></tbody></table></section>
+        {r.discounts.length > 0 && <section className="card stack"><h2>Descontos dados</h2>
+          <table className="lines"><tbody>{r.discounts.map((d, i) => <Row key={i} label={d.name}>{money(d.cents)}</Row>)}</tbody><tfoot><Row label="Total">{money(r.discounts.reduce((n, d) => n + d.cents, 0))}</Row></tfoot></table>
+          <p className="muted">Já estão fora dos valores do lucro. O limite de cada pessoa fica em Funcionários.</p></section>}
         <section className="card stack"><h2>Entregas por técnico</h2>
           {r.technicians.length ? <table className="lines"><tbody>{r.technicians.map((t, i) => <tr key={i}><td>{t.name}<small>{t.delivered} {t.delivered === 1 ? 'ordem' : 'ordens'}{t.commissionCents > 0 && `, comissão de ${money(t.commissionCents)}`}</small></td><td className="num">{money(t.billedCents)}</td></tr>)}</tbody></table> : <p className="muted">Nenhuma entrega no período.</p>}
           {r.technicians.some((t) => t.commissionCents > 0) && <p className="muted">A comissão sai do lucro no dia em que é paga. <Link to="/comissoes">Pagar comissões</Link></p>}</section>

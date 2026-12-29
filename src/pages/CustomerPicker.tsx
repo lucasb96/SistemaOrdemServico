@@ -4,16 +4,16 @@ import { api } from '../lib.ts';
 import { Field } from '../ui.tsx';
 
 /** Escolhe um cliente do cadastro ou preenche `name`, `phone` e `samePhone` no formulário em volta. */
-export function CustomerPicker({ value, error, onPick }: { value: Customer | null; error: Parameters<typeof Field>[0]['error']; onPick: (c: Customer | null) => void }) {
-  if (!value) return <Search error={error} onPick={onPick} />;
+export function CustomerPicker({ value, preset, error, onPick }: { value: Customer | null; preset?: { name: string; phone: string } | undefined; error: Parameters<typeof Field>[0]['error']; onPick: (c: Customer | null) => void }) {
+  if (!value) return <Search preset={preset} error={error} onPick={onPick} />;
   return <div className="picked"><div><strong>{value.name}</strong><small>{value.phone}</small></div><button type="button" className="btn" onClick={() => onPick(null)}>Trocar</button></div>;
 }
 export const customerBody = (customer: Customer | null, values: Record<string, string>) =>
   (customer ? { customerId: customer.id } : { customer: { name: values.name, phone: values.phone }, samePhone: values.samePhone === 'on' });
 
-function Search({ error, onPick }: { error: Parameters<typeof Field>[0]['error']; onPick: (c: Customer) => void }) {
-  const [name, setName] = useState('');
-  const [phone, setPhone] = useState('');
+function Search({ preset, error, onPick }: { preset?: { name: string; phone: string } | undefined; error: Parameters<typeof Field>[0]['error']; onPick: (c: Customer) => void }) {
+  const [name, setName] = useState(preset?.name ?? '');
+  const [phone, setPhone] = useState(preset?.phone ?? '');
   const [owners, setOwners] = useState<Pick<Customer, 'id' | 'name' | 'phone'>[]>([]);
   const [matches, setMatches] = useState<Customer[]>([]);
   useEffect(() => {

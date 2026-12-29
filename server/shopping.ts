@@ -74,6 +74,7 @@ export function registerShoppingRoutes(api: Hono<{ Variables: { user: User } }>,
     });
     return c.json(reply());
   });
+  api.get('/suppliers', (c) => c.json(all('SELECT name, phone FROM suppliers ORDER BY name COLLATE NOCASE')));
   api.put('/suppliers', async (c) => {
     requires(c, 'stock');
     const v = await body(c, z.object({ name: required(200), phone: text(30).refine((p) => { const n = p.replace(/\D/g, '').length; return !n || (n >= 10 && n <= 13); }, 'Informe o telefone com DDD.') }));

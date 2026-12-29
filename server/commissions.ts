@@ -10,7 +10,7 @@ import { addExpense, isDayClosed } from './sales.ts';
 
 const br = (day: string) => day.split('-').reverse().join('/');
 const ORDER = `SELECT o.id, o.technician_id technicianId, trim(o.device_type || ' ' || o.brand || ' ' || o.model) device, o.delivered_at deliveredAt, o.commission_cents commissionCents,
-  (SELECT COALESCE(SUM(quantity * unit_cents), 0) FROM order_lines WHERE order_id = o.id) billedCents FROM orders o`;
+  (SELECT COALESCE(SUM(total_cents), 0) FROM order_lines WHERE order_id = o.id) billedCents FROM orders o`;
 const PAYMENT = `SELECT k.id, k.technician_id technicianId, t.name, k.until_day until, k.amount_cents amountCents, e.method, k.created_at createdAt, u.name author, k.voided_at IS NOT NULL voided,
   (SELECT COUNT(*) FROM orders WHERE commission_payment_id = k.id) count FROM commission_payments k JOIN users t ON t.id = k.technician_id JOIN users u ON u.id = k.user_id LEFT JOIN expenses e ON e.id = k.expense_id`;
 

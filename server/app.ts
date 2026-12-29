@@ -6,8 +6,8 @@ import { HTTPException } from 'hono/http-exception';
 import { secureHeaders } from 'hono/secure-headers';
 import { z } from 'zod';
 import {
-  can, type CommissionBase, COMMISSION_BASE_LABEL, COMMISSION_BASES, CHECK_LABEL, CHECK_RESULT_LABEL, CHECK_RESULTS, type Checklist, CHECKS, chooseItems, type Customer, dueCents, hasOptions, MAX_CARD_INSTALLMENTS, type Item, MANUAL_STATUSES, MAX_PHOTOS,
-  money, type PartWait, type Permission, PERMISSION_LABEL, PERMISSIONS, DEFAULT_PERMISSIONS, type OrderDetail, type OrderEvent, type OrderList, orderPix, type OrderSummary, type Photo, type PublicOrder, type Role, ROLE_LABEL, ROLES, type Session, type Shop, STAGE_LABEL, STATUS_LABEL, type Status, statusBlock, totalCents, type Unlock, type User,
+  can, type CommissionBase, COMMISSION_BASE_LABEL, COMMISSION_BASES, CHECK_LABEL, CHECK_RESULT_LABEL, CHECK_RESULTS, type Checklist, CHECKS, chooseItems, type Customer, discountLimit, discountOf, dueCents, hasOptions, MAX_CARD_INSTALLMENTS, type Item, MANUAL_STATUSES, MAX_PHOTOS,
+  money, type PartWait, type Permission, PERMISSION_LABEL, PERMISSIONS, DEFAULT_PERMISSIONS, type OrderDetail, type OrderEvent, type OrderList, orderPix, orderTotal, spreadCents, type OrderSummary, type Photo, type PublicOrder, type Role, ROLE_LABEL, ROLES, type Session, type Shop, STAGE_LABEL, STATUS_LABEL, type Status, statusBlock, totalCents, type Unlock, type User,
 } from '../shared/domain.ts';
 import { DEFAULT_COLOR, isColor } from '../shared/theme.ts';
 import { DEFAULT_MESSAGES, MESSAGE_LABEL, MESSAGE_KINDS, type Messages, unknownVariable } from '../shared/messages.ts';
@@ -16,9 +16,11 @@ import { hashPassword, hashRecoveryCode, hashToken, newRecoveryCode, newToken, v
 import { createAudit, describeChanges, registerAuditRoutes } from './audit.ts';
 import type { Backups } from './backup.ts';
 import { registerBillRoutes } from './bills.ts';
+import { registerCompanyRoutes } from './companies.ts';
 import { registerCommissionRoutes } from './commissions.ts';
 import { createCustomers, customerChoice, customerSchema, email } from './customers.ts';
 import { transaction } from './db.ts';
+import { convertEstimate, registerEstimateRoutes } from './estimates.ts';
 import { registerExportRoutes } from './export.ts';
 import { registerFollowupRoutes, registerMergeRoute } from './followup.ts';
 import { registerGoalRoutes } from './goals.ts';
@@ -27,10 +29,13 @@ import { addDays, body, cents, fail, idParam, localDay, now, queries, required, 
 import { parseUnlock, registerIntakeRoutes, signaturesOf, unlockSchema } from './intake.ts';
 import { openBalances, paidCents, paymentsOf, registerAdminRoutes, registerStaffRoutes, syncStock } from './management.ts';
 import { registerInventoryRoutes } from './inventory.ts';
+import { registerInsightRoutes } from './insights.ts';
+import { requires } from './access.ts';
+import { claimsOf, loansOf, outsourcedOf, registerOutsideRoutes } from './outside.ts';
 import type { Network } from './network.ts';
 import { registerPrivacyRoutes } from './privacy.ts';
 import { registerQueueRoute } from './queue.ts';
-import { readSales, yesNo } from './sales.ts';
+import { percentText, readSales, yesNo } from './sales.ts';
 import { registerSearchRoute } from './search.ts';
 import { registerShoppingRoutes, reservations } from './shopping.ts';
 import { registerUsedRoutes } from './used.ts';
@@ -51,7 +56,7 @@ const deviceFields = {
 const checkResult = z.enum(CHECK_RESULTS);
 const checklistSchema = z.object({ screen: checkResult, camera: checkResult, sound: checkResult, buttons: checkResult, charging: checkResult });
 const newOrderSchema = z.object({ ...deviceFields, checklist: checklistSchema.nullable().default(null), unlock: unlockSchema.default(null), diagnosticFeeCents: cents.optional(),
-  technicianId: z.int().nullable().default(null), ...customerChoice })
+  technicianId: z.int().nullable().default(null), estimateId: z.int().optional(), ...customerChoice })
   .refine((v) => (v.customerId === undefined) !== (v.customer === undefined), 'Escolha um cliente ou cadastre um novo.');
 const editOrderSchema = z.object({ ...deviceFields, diagnosis: text(2000).default('') });
 const itemsSchema = z.object({
@@ -99,11 +104,11 @@ const SHOP = `SELECT name, phone, address, warranty_days warrantyDays, terms, pu
   pix_key pixKey, pix_city pixCity, diagnostic_fee_cents diagnosticFeeCents,
   messages, review_url reviewUrl, commission_base commissionBase,
   debit_fee_bps debitFeeBps, credit_fee_bps creditFeeBps, theme_color themeColor, installment_fees installmentFees, quote_days quoteDays, sale_warranty_days saleWarrantyDays FROM shop`;
-const USER = 'SELECT u.id, u.name, u.email, u.role, u.active, u.commission_bps commissionBps, u.permissions FROM users u';
-const CUSTOMER = 'SELECT id, name, phone, email, document, notes, created_at createdAt, erased_at erasedAt FROM customers';
+const USER = 'SELECT u.id, u.name, u.email, u.role, u.active, u.commission_bps commissionBps, u.permissions, u.max_discount_bps maxDiscountBps FROM users u';
+const CUSTOMER = 'SELECT id, name, phone, email, document, notes, created_at createdAt, erased_at erasedAt, billing_days billingDays FROM customers';
 const SUMMARY = `SELECT o.id, o.status, o.device_type deviceType, o.brand, o.model, c.name customerName, c.phone customerPhone,
   o.due_date dueDate, o.created_at createdAt,
-  (SELECT COALESCE(SUM(quantity * unit_cents), 0) FROM order_lines WHERE order_id = o.id) totalCents, t.name technicianName, o.technician_id technicianId, o.quote_until quoteUntil
+  (SELECT COALESCE(SUM(total_cents), 0) FROM order_lines WHERE order_id = o.id) totalCents, t.name technicianName, o.technician_id technicianId, o.quote_until quoteUntil
   FROM orders o JOIN customers c ON c.id = o.customer_id LEFT JOIN users t ON t.id = o.technician_id`;
 
 export function createApp(db: DatabaseSync, backups?: Backups, network?: Network) {
@@ -162,7 +167,22 @@ export function createApp(db: DatabaseSync, backups?: Backups, network?: Network
     const chosen = ids ? chooseItems(items, ids) : items;
     if (typeof chosen === 'string') return fail(400, chosen);
     for (const i of chosen) run('UPDATE order_items SET chosen = ? WHERE id = ?', i.chosen ? 1 : 0, i.id);
-    return `. Escolhido: ${chosen.filter((i) => i.chosen).map((i) => i.description).join(', ')}. Total: ${money(totalCents(chosen))}`;
+    applyDiscount(orderId);
+    return `. Escolhido: ${chosen.filter((i) => i.chosen).map((i) => i.description).join(', ')}. Total: ${money(orderTotal({ ...orderRow(orderId), items: chosen }))}`;
+  }
+  /** Divide o desconto entre os itens que valem. Precisa rodar sempre que os itens, a escolha ou o desconto mudam. */
+  function applyDiscount(orderId: number) {
+    const items = itemsOf(orderId);
+    const chosen = items.filter((i) => i.chosen);
+    const parts = spreadCents(discountOf(orderRow(orderId), totalCents(items)), chosen.map((i) => i.quantity * i.unitCents));
+    run('UPDATE order_items SET discount_cents = 0 WHERE order_id = ?', orderId);
+    for (const [i, item] of chosen.entries()) run('UPDATE order_items SET discount_cents = ? WHERE id = ?', parts[i]!, item.id);
+  }
+  /** Percentual que o desconto representa, em centésimos. */
+  const discountShare = (d: { discountBps: number; discountCents: number }, total: number) => (total ? (discountOf(d, total) * 10_000) / total : 0);
+  function checkDiscount(user: User, share: number, before: number) {
+    const limit = discountLimit(user);
+    if (share > before && share > limit) fail(403, `O desconto é de ${percentText(share)}, e o seu limite é de ${percentText(limit)}. Peça a um administrador.`);
   }
   const reservationsOf = (orderId: number) => reservations(db).filter((r) => r.orderId === orderId).map(({ orderId: _order, ...r }) => r);
   /** Na aprovação, a equipe já fica sabendo o que está separado e o que falta comprar. */
@@ -184,12 +204,12 @@ export function createApp(db: DatabaseSync, backups?: Backups, network?: Network
     return c.body(photo.jpeg, 200, { 'Content-Type': 'image/jpeg' });
   };
 
-  type OrderRow = Omit<OrderDetail, 'customer' | 'items' | 'events' | 'photos' | 'payments' | 'signatures' | 'warrantyOrders' | 'reservations'> & { customerId: number };
+  type OrderRow = Omit<OrderDetail, 'customer' | 'items' | 'events' | 'photos' | 'payments' | 'signatures' | 'warrantyOrders' | 'reservations' | 'outsourced' | 'loans' | 'claims'> & { customerId: number };
   const ORDER = `SELECT id, customer_id customerId, token, status, device_type deviceType, brand, model, serial, accessories,
     condition, reported_issue reportedIssue, diagnosis, due_date dueDate, quote_status quoteStatus, quote_version quoteVersion,
     created_at createdAt, delivered_at deliveredAt, technician_id technicianId, warranty_of warrantyOf, warranty_until warrantyUntil,
     diagnostic_fee_cents diagnosticFeeCents, checklist, checklist_out checklistOut, unlock,
-    part_description partDescription, part_supplier partSupplier, part_eta partEta, quote_until quoteUntil FROM orders`;
+    part_description partDescription, part_supplier partSupplier, part_eta partEta, quote_until quoteUntil, discount_bps discountBps, discount_cents discountCents, company_invoice_id invoiceId FROM orders`;
   const findOrder = (where: string, arg: string | number): OrderRow | undefined => {
     const found = get<Omit<OrderRow, 'checklist' | 'checklistOut' | 'unlock' | 'partWait'> & { checklist: unknown; checklistOut: unknown; unlock: unknown; partDescription: string; partSupplier: string; partEta: string | null }>(`${ORDER} WHERE ${where} = ?`, arg);
     if (!found) return undefined;
@@ -211,6 +231,9 @@ export function createApp(db: DatabaseSync, backups?: Backups, network?: Network
       items: itemsOf(id),
       photos: photosOf(id),
       reservations: reservationsOf(id),
+      outsourced: outsourcedOf(db, 'x.order_id = ? ORDER BY x.id', id),
+      loans: loansOf(db, 'l.order_id = ? ORDER BY l.id', id),
+      claims: claimsOf(db, 'k.order_id = ? ORDER BY k.id', id),
       signatures: signaturesOf(db, id),
       payments: paymentsOf(db, id),
       warrantyOrders: all<{ id: number }>('SELECT id FROM orders WHERE warranty_of = ? ORDER BY id', id).map((w) => w.id),
@@ -308,7 +331,7 @@ export function createApp(db: DatabaseSync, backups?: Backups, network?: Network
     const o = byToken(c.req.param('token'));
     const store = shop();
     const quoted = o.quoteStatus !== 'none';
-    const due = quoted ? dueCents(o, totalCents(itemsOf(o.id))) : 0;
+    const due = quoted ? dueCents(o, orderTotal({ ...o, items: itemsOf(o.id) })) : 0;
     const paid = paidCents(paymentsOf(db, o.id));
     const result: PublicOrder = {
       id: o.id, status: o.status, device: [o.deviceType, o.brand, o.model].filter(Boolean).join(' '),
@@ -316,7 +339,7 @@ export function createApp(db: DatabaseSync, backups?: Backups, network?: Network
       firstName: get<{ name: string }>('SELECT name FROM customers WHERE id = ?', o.customerId)!.name.split(/\s+/)[0]!,
       dueDate: o.dueDate, createdAt: o.createdAt, quoteStatus: o.quoteStatus, quoteVersion: o.quoteVersion, quoteUntil: o.quoteStatus === 'sent' ? o.quoteUntil : null,
       items: quoted ? itemsOf(o.id).map(({ partId: _part, ...item }) => item) : [],
-      dueCents: due, paidCents: paid, warrantyUntil: o.warrantyUntil,
+      discountBps: quoted ? o.discountBps : 0, discountCents: quoted ? o.discountCents : 0, dueCents: due, paidCents: paid, warrantyUntil: o.warrantyUntil,
       diagnosticFeeCents: o.diagnosticFeeCents, checklist: o.checklist, checklistOut: o.checklistOut,
       // Antes da resposta ao orçamento ainda não há o que pagar.
       pix: o.quoteStatus === 'sent' ? null : orderPix(store, o.id, due - paid),
@@ -421,6 +444,7 @@ export function createApp(db: DatabaseSync, backups?: Backups, network?: Network
         v.diagnosticFeeCents ?? shop().diagnosticFeeCents, v.checklist ? JSON.stringify(v.checklist) : '', v.unlock ? JSON.stringify(v.unlock) : '', now(),
       ).lastInsertRowid);
       addEvent(orderId, c.var.user.id, 'Aparelho recebido', true);
+      if (v.estimateId !== undefined) convertEstimate(db, v.estimateId, orderId);
       return orderId;
     });
     return c.json({ id }, 201);
@@ -512,7 +536,7 @@ export function createApp(db: DatabaseSync, backups?: Backups, network?: Network
     const bps = o.status === 'delivered' && o.quoteStatus !== 'rejected' && o.technicianId
       ? get<{ bps: number }>('SELECT commission_bps bps FROM users WHERE id = ?', o.technicianId)!.bps : 0;
     const base: CommissionBase = shop().commissionBase;
-    const billed = totalCents(itemsOf(id).filter((i) => base === 'total' || i.kind === 'service'));
+    const billed = get<{ n: number }>("SELECT COALESCE(SUM(total_cents), 0) n FROM order_lines WHERE order_id = ? AND (? = 'total' OR kind = 'service')", id, base)!.n;
     run('UPDATE orders SET commission_cents = ? WHERE id = ?', Math.round(billed * bps / 10_000), id);
   }
 
@@ -545,6 +569,7 @@ export function createApp(db: DatabaseSync, backups?: Backups, network?: Network
       const o = orderRow(id);
       if (isClosed(o)) fail(409, 'Esta ordem já foi encerrada.');
       if (o.quoteStatus !== 'none') fail(409, 'Reabra o orçamento para alterar os itens.');
+      const share = discountShare(o, totalCents(itemsOf(id)));
       run('DELETE FROM order_items WHERE order_id = ?', id);
       // Cada grupo tem um item valendo: o indicado pela loja ou, sem indicação, o primeiro.
       const groups = Map.groupBy(v.items.filter((i) => i.choice), (i) => i.choice.toLowerCase());
@@ -558,7 +583,32 @@ export function createApp(db: DatabaseSync, backups?: Backups, network?: Network
         run('INSERT INTO order_items (order_id, kind, description, quantity, unit_cents, part_id, cost_cents, choice, optional, chosen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
           id, item.partId === null ? item.kind : 'part', item.description, item.quantity, item.unitCents, item.partId, cost, group?.[0]!.choice ?? '', item.optional && !group ? 1 : 0, chosen ? 1 : 0);
       }
+      // Um desconto em reais pesa mais se o total diminui.
+      checkDiscount(c.var.user, discountShare(o, totalCents(itemsOf(id))), share);
+      applyDiscount(id);
       updateStock(id, c.var.user.id);
+    });
+    return c.json(orderDetail(id));
+  });
+
+  api.put('/orders/:id/discount', async (c) => {
+    requires(c, 'discount');
+    const v = await body(c, z.object({ discountBps: commission.default(0), discountCents: cents.default(0) }).refine((d) => !d.discountBps || !d.discountCents, 'Use percentual ou valor, não os dois.'));
+    const id = idParam(c);
+    transaction(db, () => {
+      const o = orderRow(id);
+      if (isClosed(o)) fail(409, 'Esta ordem já foi encerrada.');
+      if (o.quoteStatus === 'rejected') fail(409, 'O orçamento foi recusado. Reabra o orçamento para dar desconto.');
+      const total = totalCents(itemsOf(id));
+      if (!total) fail(409, 'Salve antes os itens do orçamento.');
+      if (v.discountCents > total) fail(400, 'O desconto não pode passar do total.');
+      const [before, after] = [discountOf(o, total), discountOf(v, total)];
+      if (o.quoteStatus !== 'none' && after < before) fail(409, 'O cliente já viu o orçamento com este desconto. Agora só dá para aumentar.');
+      checkDiscount(c.var.user, discountShare(v, total), discountShare(o, total));
+      if (v.discountBps === o.discountBps && v.discountCents === o.discountCents) return;
+      run('UPDATE orders SET discount_bps = ?, discount_cents = ?, discount_user_id = ? WHERE id = ?', v.discountBps, v.discountCents, after ? c.var.user.id : null, id);
+      applyDiscount(id);
+      addEvent(id, c.var.user.id, after ? `Desconto de ${v.discountBps ? `${percentText(v.discountBps)}, ` : ''}${money(after)}` : 'Desconto retirado', false);
     });
     return c.json(orderDetail(id));
   });
@@ -617,6 +667,9 @@ export function createApp(db: DatabaseSync, backups?: Backups, network?: Network
       if (o.status === status) { if (changed) noteDetails(); return; }
       const blocked = statusBlock(o.quoteStatus, status);
       if (blocked) fail(409, blocked);
+      if (o.invoiceId) fail(409, `Esta ordem está na fatura ${String(o.invoiceId).padStart(4, '0')}. Cancele a fatura para mudar a situação.`);
+      const away = outsourcedOf(db, 'x.order_id = ? AND x.returned_day IS NULL', id)[0];
+      if (away && (status === 'ready' || status === 'delivered' || status === 'canceled')) fail(409, `O aparelho ainda está em ${away.provider}. Registre a volta antes.`);
       const { warrantyDays } = shop();
       const covered = status === 'delivered' && o.quoteStatus !== 'rejected' && warrantyDays > 0;
       run('UPDATE orders SET status = ?, delivered_at = ?, warranty_until = ?, quote_status = ? WHERE id = ?',
@@ -672,6 +725,9 @@ export function createApp(db: DatabaseSync, backups?: Backups, network?: Network
   registerInventoryRoutes(api, db, audit);
   registerShoppingRoutes(api, db);
   registerUsedRoutes(api, db, { audit, customers });
+  registerOutsideRoutes(api, db, { orderRow, orderDetail, addEvent, audit });
+  registerEstimateRoutes(api, db);
+  registerCompanyRoutes(api, db, { audit, shop, addEvent });
   api.get('/balances', (c) => c.json(openBalances(db)));
   registerIntakeRoutes(api, db, { orderRow, orderDetail, addEvent });
 
@@ -685,6 +741,7 @@ export function createApp(db: DatabaseSync, backups?: Backups, network?: Network
   const report = registerAdminRoutes(api, db, audit);
   registerBillRoutes(api, db, audit);
   registerCommissionRoutes(api, db, audit);
+  registerInsightRoutes(api, db);
   registerGoalRoutes(api, db, report, audit);
   registerImportRoutes(api, db, { audit, customers });
   registerPrivacyRoutes(api, db, { audit, orderDetail });
@@ -773,24 +830,24 @@ export function createApp(db: DatabaseSync, backups?: Backups, network?: Network
   });
   api.get('/admin/users', (c) => c.json(all<UserRow>(`${USER} ORDER BY u.name COLLATE NOCASE`).map(toUser)));
   api.post('/admin/users', async (c) => {
-    const v = await body(c, accountSchema.extend({ role: roleSchema, commissionBps: commission.default(0), permissions: permissionsSchema.optional() }));
+    const v = await body(c, accountSchema.extend({ role: roleSchema, commissionBps: commission.default(0), permissions: permissionsSchema.optional(), maxDiscountBps: commission.default(10_000) }));
     const hash = await hashPassword(v.password);
     if (get('SELECT 1 FROM users WHERE email = ?', v.email)) fail(409, 'Já existe um usuário com esse e-mail.');
-    run('INSERT INTO users (name, email, password_hash, role, commission_bps, permissions) VALUES (?, ?, ?, ?, ?, ?)', v.name, v.email, hash, v.role, v.commissionBps, JSON.stringify(v.permissions ?? DEFAULT_PERMISSIONS[v.role]));
+    run('INSERT INTO users (name, email, password_hash, role, commission_bps, permissions, max_discount_bps) VALUES (?, ?, ?, ?, ?, ?, ?)', v.name, v.email, hash, v.role, v.commissionBps, JSON.stringify(v.permissions ?? DEFAULT_PERMISSIONS[v.role]), v.maxDiscountBps);
     audit(c.var.user.id, 'users', `${v.name} cadastrado como ${roleName(v.role)}, comissão de ${percent(v.commissionBps)}`);
     return c.json({ ok: true }, 201);
   });
   api.put('/admin/users/:id', async (c) => {
-    const v = await body(c, z.object({ name: required(120), email, role: roleSchema, active: z.boolean(), commissionBps: commission.optional(), permissions: permissionsSchema.optional() }));
+    const v = await body(c, z.object({ name: required(120), email, role: roleSchema, active: z.boolean(), commissionBps: commission.optional(), permissions: permissionsSchema.optional(), maxDiscountBps: commission.optional() }));
     const id = idParam(c);
     // Como ninguém rebaixa a si mesmo, sempre sobra um administrador.
     if (id === c.var.user.id && (!v.active || v.role !== 'admin')) fail(409, 'Você não pode tirar o próprio acesso.');
     if (get('SELECT 1 FROM users WHERE email = ? AND id <> ?', v.email, id)) fail(409, 'Já existe um usuário com esse e-mail.');
     const read = () => get<UserRow>(`${USER} WHERE u.id = ?`, id) ?? fail(404, 'Funcionário não encontrado.');
     const before = read();
-    run('UPDATE users SET name = ?, email = ?, role = ?, active = ?, commission_bps = COALESCE(?, commission_bps), permissions = COALESCE(?, permissions) WHERE id = ?',
-      v.name, v.email, v.role, v.active ? 1 : 0, v.commissionBps ?? null, v.permissions ? JSON.stringify(v.permissions) : null, id);
-    const changed = describeChanges(before, read(), { name: ['Nome'], email: ['E-mail'], role: ['Acesso', roleName], permissions: ['Permissões', permissionNames], active: ['Pode entrar', (v: boolean) => yesNo(Boolean(v))], commissionBps: ['Comissão', percent] });
+    run('UPDATE users SET name = ?, email = ?, role = ?, active = ?, commission_bps = COALESCE(?, commission_bps), permissions = COALESCE(?, permissions), max_discount_bps = COALESCE(?, max_discount_bps) WHERE id = ?',
+      v.name, v.email, v.role, v.active ? 1 : 0, v.commissionBps ?? null, v.permissions ? JSON.stringify(v.permissions) : null, v.maxDiscountBps ?? null, id);
+    const changed = describeChanges(before, read(), { name: ['Nome'], email: ['E-mail'], role: ['Acesso', roleName], permissions: ['Permissões', permissionNames], active: ['Pode entrar', (v: boolean) => yesNo(Boolean(v))], commissionBps: ['Comissão', percent], maxDiscountBps: ['Desconto máximo', percent] });
     if (changed) audit(c.var.user.id, 'users', `${before.name}: ${changed}`);
     if (!v.active) run('DELETE FROM sessions WHERE user_id = ?', id);
     return c.json({ ok: true });

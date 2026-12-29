@@ -74,6 +74,8 @@ export function registerMergeRoute(api: Api, db: DatabaseSync, audit: Audit) {
       const { changes } = run('UPDATE orders SET customer_id = ? WHERE customer_id = ?', keep, remove);
       run('UPDATE sales SET customer_id = ? WHERE customer_id = ?', keep, remove);
       run('UPDATE used_devices SET seller_id = ? WHERE seller_id = ?', keep, remove);
+      run('UPDATE company_invoices SET customer_id = ? WHERE customer_id = ?', keep, remove);
+      run('UPDATE customers SET billing_days = COALESCE(billing_days, (SELECT billing_days FROM customers WHERE id = ?)) WHERE id = ?', remove, keep);
       run('DELETE FROM customers WHERE id = ?', remove);
       audit(c.var.user.id, 'customers', `Cadastro de ${removed.name} (${removed.phone}) juntado ao de ${kept.name}. Ordens passadas: ${changes}`);
     });

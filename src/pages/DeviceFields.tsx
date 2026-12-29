@@ -4,7 +4,7 @@ import type { ApiError } from '../lib.ts';
 import { Area, Field } from '../ui.tsx';
 import { DeviceHistory } from './DeviceHistory.tsx';
 
-export function DeviceFields({ order, error }: { order?: OrderDetail; error: ApiError | null }) {
+export function DeviceFields({ order, error }: { order?: Partial<Pick<OrderDetail, 'id' | 'deviceType' | 'brand' | 'model' | 'serial' | 'reportedIssue' | 'condition' | 'accessories' | 'dueDate'>> | undefined; error: ApiError | null }) {
   const [serial, setSerial] = useState('');
   return (
     <>

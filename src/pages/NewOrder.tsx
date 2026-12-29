@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
-import type { Agenda, Customer, Unlock } from '../../shared/domain.ts';
+import type { Agenda, Customer, Estimate, Unlock } from '../../shared/domain.ts';
 import { useSession } from '../App.tsx';
-import { api, ApiError, centsToInput, formatDate, formValues, readMoney, uploadPhotos, useAction, useGet } from '../lib.ts';
+import { api, ApiError, centsToInput, formatDate, formValues, money, readMoney, uploadPhotos, useAction, useGet } from '../lib.ts';
 import { Alert, Field, Loading, PageHead } from '../ui.tsx';
 import { ChecklistFields, readChecklist } from './Checklist.tsx';
 import { CustomerPicker } from './CustomerPicker.tsx';
@@ -13,6 +13,8 @@ import { checkUnlock, UnlockFields } from './Unlock.tsx';
 export function NewOrder() {
   const [params] = useSearchParams();
   const preset = params.get('cliente');
+  const estimate = params.get('orcamento');
+  if (estimate) return <WithEstimate id={estimate} />;
   return preset ? <WithCustomer id={preset} /> : <OrderForm />;
 }
 function WithCustomer({ id }: { id: string }) {
@@ -20,7 +22,12 @@ function WithCustomer({ id }: { id: string }) {
   return data ? <OrderForm initial={data.customer} /> : <Loading error={error} retry={reload} />;
 }
 
-function OrderForm({ initial = null }: { initial?: Customer | null }) {
+function WithEstimate({ id }: { id: string }) {
+  const { data, error, reload } = useGet<Estimate>(`/estimates/${encodeURIComponent(id)}`);
+  return data ? <OrderForm estimate={data} /> : <Loading error={error} retry={reload} />;
+}
+
+function OrderForm({ initial = null, estimate }: { initial?: Customer | null; estimate?: Estimate }) {
   const navigate = useNavigate();
   const { busy, error, run } = useAction();
   const [customer, setCustomer] = useState<Customer | null>(initial);
@@ -35,7 +42,7 @@ function OrderForm({ initial = null }: { initial?: Customer | null }) {
       const values = formValues(e.currentTarget);
       const { name, phone, samePhone, dueDate, technicianId, diagnosticFeeCents: _fee, ...device } = values;
       void run(async () => {
-        const body = { ...device, checklist: readChecklist(values), unlock: checkUnlock(unlock), diagnosticFeeCents: readMoney(values, 'diagnosticFeeCents'), dueDate: dueDate || null, technicianId: technicianId ? Number(technicianId) : null, ...(customer ? { customerId: customer.id } : { customer: { name, phone }, samePhone: samePhone === 'on' }) };
+        const body = { ...device, checklist: readChecklist(values), unlock: checkUnlock(unlock), diagnosticFeeCents: readMoney(values, 'diagnosticFeeCents'), ...(estimate && { estimateId: estimate.id }), dueDate: dueDate || null, technicianId: technicianId ? Number(technicianId) : null, ...(customer ? { customerId: customer.id } : { customer: { name, phone }, samePhone: samePhone === 'on' }) };
         const { id } = await api<{ id: number }>('POST', '/orders', body);
         // A ordem já existe: uma falha nas fotos não pode levar a abri-la de novo.
         const photoError = await uploadPhotos(id, 'in', photos, true).then(() => undefined, (e: unknown) => (e instanceof ApiError ? e.message : 'erro inesperado.'));
@@ -43,11 +50,12 @@ function OrderForm({ initial = null }: { initial?: Customer | null }) {
       });
     }}>
       <PageHead title="Nova ordem" subtitle="Só cliente, tipo de aparelho e defeito são obrigatórios." />
+      {estimate && <p className="note">Do orçamento rápido: {estimate.service}, {money(estimate.priceCents)}. O serviço já entra no orçamento da ordem, para você conferir depois da análise.</p>}
       <section className="card stack">
         <h2>Cliente</h2>
-        <CustomerPicker value={customer} error={error} onPick={setCustomer} />
+        <CustomerPicker value={customer} preset={estimate} error={error} onPick={setCustomer} />
       </section>
-      <section className="card stack"><h2>Aparelho</h2><DeviceFields error={error} />
+      <section className="card stack"><h2>Aparelho</h2><DeviceFields order={estimate && { deviceType: estimate.deviceType, brand: estimate.brand, model: estimate.model, reportedIssue: estimate.issue }} error={error} />
         <div className="field half"><label htmlFor="technician">Responsável pelo conserto</label>
           <select id="technician" name="technicianId" key={team.data ? 'pronto' : 'carregando'} defaultValue={user.role === 'technician' ? user.id : ''}><option value="">Definir depois</option>{team.data?.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></div>
         {dueDate && <Workload day={dueDate} />}</section>

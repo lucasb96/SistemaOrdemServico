@@ -1,15 +1,15 @@
 import { useState } from 'react';
-import { dueCents, methodText, money, type OrderDetail, orderPix, signedCents, totalCents } from '../../shared/domain.ts';
+import { dueCents, methodText, money, type OrderDetail, orderPix, orderTotal, signedCents } from '../../shared/domain.ts';
 import { useSession } from '../App.tsx';
 import { MessageCircle, Receipt } from 'lucide-react';
 import { Link } from 'react-router';
-import { api, centsToInput, formatDateTime, formValues, parseMoney, paymentText, readMoney, today, useAction, whatsappUrl } from '../lib.ts';
+import { api, centsToInput, formatDateTime, formValues, osNumber, parseMoney, paymentText, readMoney, today, useAction, whatsappUrl } from '../lib.ts';
 import { PixBox } from '../Qr.tsx';
 import { Alert, Field } from '../ui.tsx';
 import { CASH, PayMethod } from './PayMethod.tsx';
 
 export const paidOf = (o: OrderDetail) => o.payments.reduce((sum, p) => sum + signedCents(p), 0);
-export const balanceOf = (o: OrderDetail) => dueCents(o, totalCents(o.items)) - paidOf(o);
+export const balanceOf = (o: OrderDetail) => dueCents(o, orderTotal(o)) - paidOf(o);
 
 export function Payments({ order, onChange }: { order: OrderDetail; onChange: (order: OrderDetail) => void }) {
   const { busy, error, run } = useAction();
@@ -26,6 +26,8 @@ export function Payments({ order, onChange }: { order: OrderDetail; onChange: (o
         <div><dt>Pago</dt><dd>{money(paid)}</dd></div>
         <div><dt>{balance < 0 ? 'A devolver' : 'Falta receber'}</dt><dd className={balance < 0 ? 'late' : undefined}>{money(Math.abs(balance))}</dd></div>
       </dl>
+      {order.invoiceId ? <p className="note">Esta ordem está na <Link to={`/faturas/${order.invoiceId}`}>fatura {osNumber(order.invoiceId)}</Link>. Receba por lá para dar baixa em tudo de uma vez.</p>
+        : order.customer.billingDays != null && balance > 0 && <p className="note">Este cliente paga por fatura. Depois da entrega, a ordem entra em <Link to="/empresas">Empresas</Link>.</p>}
       {order.payments.length > 0 && <ul className="team">{order.payments.map((p) => (
         <li key={p.id} className={p.voided ? 'voided' : undefined}>
           <div><strong>{p.kind === 'refund' && 'Devolução de '}{money(p.amountCents)}</strong><small>{methodText(p)}, {formatDateTime(p.createdAt)}, {p.author}{p.voided && ', estornado'}</small></div>

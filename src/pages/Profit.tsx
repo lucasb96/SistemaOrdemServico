@@ -1,9 +1,9 @@
-import { type ReactNode, useState } from 'react';
-import { Link, useSearchParams } from 'react-router';
+import type { ReactNode } from 'react';
+import { Link } from 'react-router';
 import { IDLE_DAYS, money, type ProfitReport, type ProfitRow } from '../../shared/domain.ts';
-import { ago, today, useGet } from '../lib.ts';
+import { ago, useGet } from '../lib.ts';
 import { Loading, PageHead } from '../ui.tsx';
-import { AdminOnly } from './Finance.tsx';
+import { AdminOnly, RangeFields, useRange } from './Finance.tsx';
 
 export const Profit = () => <AdminOnly><ProfitPage /></AdminOnly>;
 const percent = (r: ProfitRow) => (r.billedCents > 0 ? `${Math.round(((r.billedCents - r.costCents) / r.billedCents) * 100)}%` : '–');
@@ -21,14 +21,12 @@ function Ranking({ title, hint, rows, unit }: { title: string; hint: ReactNode; 
 }
 
 function ProfitPage() {
-  const [params] = useSearchParams();
-  const [range, setRange] = useState({ from: params.get('de') ?? `${today().slice(0, 8)}01`, to: params.get('ate') ?? today() });
+  const [range, setRange] = useRange();
   const { data, error, loading, reload } = useGet<ProfitReport>(`/admin/profit?from=${range.from}&to=${range.to}`);
   const idle = data?.idle.reduce((n, p) => n + p.quantity * p.costCents, 0) ?? 0;
   return (
     <>
-      <PageHead title="O que dá mais lucro" subtitle="Até 20 de cada, do maior lucro para o menor.">{(['from', 'to'] as const).map((k) => (
-        <div className="field" key={k}><label htmlFor={k}>{k === 'from' ? 'De' : 'Até'}</label><input id={k} type="date" value={range[k]} onChange={(e) => e.target.value && setRange({ ...range, [k]: e.target.value })} /></div>))}<Link className="btn end" to="/relatorios">Voltar aos relatórios</Link></PageHead>
+      <PageHead title="O que dá mais lucro" subtitle="Até 20 de cada, do maior lucro para o menor."><RangeFields range={range} onChange={setRange} /><Link className="btn end" to={`/relatorios?de=${range.from}&ate=${range.to}`}>Voltar aos relatórios</Link></PageHead>
       {!data ? <Loading error={error} retry={reload} /> : <div className="reports" aria-busy={loading}>
         <Ranking title="Serviços" hint="Mão de obra das ordens entregues." rows={data.services} unit={['vez', 'vezes']} />
         <Ranking title="Peças e produtos" hint="Usados em ordens entregues e vendidos no balcão, menos o custo." rows={data.products} unit={['unidade', 'unidades']} />

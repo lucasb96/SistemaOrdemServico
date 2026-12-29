@@ -1,4 +1,4 @@
-import { Banknote, BellRing, Boxes, CalendarClock, CalendarDays, ChartNoAxesColumn, CirclePlus, ClipboardList, IdCard, LayoutDashboard, LogOut, type LucideIcon, Maximize2, Menu, Minus, Plus, Settings as Gear, ShoppingBag, ShoppingCart, Smartphone, Users, Wallet, Wrench, X } from 'lucide-react';
+import { Banknote, BellRing, Boxes, Building2, CalendarClock, CalendarDays, ChartNoAxesColumn, CirclePlus, ClipboardList, IdCard, LayoutDashboard, LogOut, type LucideIcon, Maximize2, Menu, MessageCircleQuestion, Minus, Plus, Replace, Settings as Gear, ShoppingBag, ShoppingCart, Smartphone, Users, Wallet, Wrench, X } from 'lucide-react';
 import { createContext, useContext, useEffect, useRef } from 'react';
 import { Link, NavLink, Outlet, Route, Routes, useLocation } from 'react-router';
 import { can, type Permission, ROLE_LABEL, type Session, type Shop, type User } from '../shared/domain.ts';
@@ -8,18 +8,24 @@ import { Auth } from './pages/Auth.tsx';
 import { Balances } from './pages/Balances.tsx';
 import { Bills } from './pages/Bills.tsx';
 import { CommissionReceipt, Commissions } from './pages/Commissions.tsx';
+import { Companies, InvoicePage, InvoicePrint } from './pages/Companies.tsx';
 import { Count } from './pages/Count.tsx';
 import { CustomerDetail, Customers } from './pages/Customers.tsx';
 import { Dashboard } from './pages/Dashboard.tsx';
 import { Duplicates } from './pages/Duplicates.tsx';
+import { Estimates } from './pages/Estimates.tsx';
 import { Cash, Reports } from './pages/Finance.tsx';
 import { Forgotten } from './pages/Forgotten.tsx';
 import { ImportSheet } from './pages/Import.tsx';
 import { ImportInvoice } from './pages/Invoice.tsx';
+import { Times, Warranties } from './pages/Insights.tsx';
 import { Label } from './pages/Label.tsx';
+import { LoanTerm } from './pages/LoanTerm.tsx';
 import { NewOrder } from './pages/NewOrder.tsx';
 import { Order } from './pages/Order.tsx';
 import { Orders } from './pages/Orders.tsx';
+import { OutsidePage } from './pages/Outside.tsx';
+import { PartLabels } from './pages/PartLabels.tsx';
 import { Print } from './pages/Print.tsx';
 import { Profit } from './pages/Profit.tsx';
 import { Queue } from './pages/Queue.tsx';
@@ -54,10 +60,19 @@ export function App() {
         <Route path="/vendas/:id/recibo" element={<SaleReceipt />} />
         <Route path="/usados/:id/recibo" element={<UsedReceipt />} />
         <Route path="/comissoes/:id/demonstrativo" element={<CommissionReceipt />} />
+        <Route path="/faturas/:id/imprimir" element={<InvoicePrint />} />
+        <Route path="/emprestimos/:id/termo" element={<LoanTerm />} />
+        <Route path="/estoque/etiquetas" element={<PartLabels />} />
         <Route path="/ordens/:id/assinar/:etapa" element={<Sign />} />
         <Route element={<Layout />}>
           <Route index element={<Dashboard />} />
           <Route path="/ordens" element={<Orders />} />
+          <Route path="/orcamentos" element={<Estimates />} />
+          <Route path="/fora" element={<OutsidePage />} />
+          <Route path="/empresas" element={<Companies />} />
+          <Route path="/faturas/:id" element={<InvoicePage />} />
+          <Route path="/relatorios/tempo" element={<Times />} />
+          <Route path="/relatorios/garantia" element={<Warranties />} />
           <Route path="/avisos" element={<Queue />} />
           <Route path="/agenda" element={<Agenda />} />
           <Route path="/comissoes" element={<Commissions />} />
@@ -123,9 +138,9 @@ function WindowControls() {
 
 type NavItem = [path: string, label: string, icon: LucideIcon, only?: 'admin' | Permission];
 const NAV: [group: string, items: NavItem[]][] = [
-  ['Atendimento', [['/', 'Painel', LayoutDashboard], ['/avisos', 'Avisos', BellRing], ['/agenda', 'Agenda', CalendarDays], ['/ordens', 'Ordens', ClipboardList], ['/vendas', 'Vendas', ShoppingBag], ['/clientes', 'Clientes', Users]]],
+  ['Atendimento', [['/', 'Painel', LayoutDashboard], ['/avisos', 'Avisos', BellRing], ['/agenda', 'Agenda', CalendarDays], ['/ordens', 'Ordens', ClipboardList], ['/orcamentos', 'Orçamento rápido', MessageCircleQuestion], ['/fora', 'Fora da loja', Replace], ['/vendas', 'Vendas', ShoppingBag], ['/clientes', 'Clientes', Users]]],
   ['Estoque', [['/estoque', 'Peças', Boxes], ['/compras', 'Lista de compras', ShoppingCart], ['/usados', 'Usados', Smartphone], ['/servicos', 'Serviços', Wrench]]],
-  ['Financeiro', [['/receber', 'A receber', Banknote], ['/contas', 'Contas a pagar', CalendarClock, 'admin'], ['/caixa', 'Caixa', Wallet, 'cash'], ['/relatorios', 'Relatórios', ChartNoAxesColumn, 'admin']]],
+  ['Financeiro', [['/receber', 'A receber', Banknote], ['/empresas', 'Empresas', Building2], ['/contas', 'Contas a pagar', CalendarClock, 'admin'], ['/caixa', 'Caixa', Wallet, 'cash'], ['/relatorios', 'Relatórios', ChartNoAxesColumn, 'admin']]],
   ['Loja', [['/funcionarios', 'Funcionários', IdCard, 'admin'], ['/ajustes', 'Ajustes', Gear]]],
 ];
 const NavGroups = ({ user }: { user: User }) => NAV.map(([group, items]) => [group, items.filter(([, , , only]) => !only || (only === 'admin' ? user.role === 'admin' : can(user, only)))] as const).map(([group, items]) => (

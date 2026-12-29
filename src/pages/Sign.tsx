@@ -1,6 +1,6 @@
-import { type PointerEvent, useRef, useState } from 'react';
+import { type PointerEvent, type ReactNode, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
-import { type OrderDetail, type PhotoStage, totalCents } from '../../shared/domain.ts';
+import { type OrderDetail, orderTotal, type PhotoStage } from '../../shared/domain.ts';
 import { useSession } from '../App.tsx';
 import { api, ApiError, deviceName, feeText, formatDate, formatDateTime, formValues, money, osNumber, useAction, useGet } from '../lib.ts';
 import { Alert, Field, Loading } from '../ui.tsx';
@@ -26,18 +26,11 @@ export function OrderSignatures({ order }: { order: OrderDetail }) {
   );
 }
 
-export function Sign() {
-  const { id, etapa } = useParams();
-  const stage: PhotoStage = etapa === 'retirada' ? 'out' : 'in';
-  const { shop } = useSession();
-  const navigate = useNavigate();
-  const { data: o, error: loadError, reload } = useGet<OrderDetail>(`/orders/${id}`);
-  const { busy, error, run } = useAction();
+/** Quadro para assinar com o dedo ou o mouse. `read` devolve a imagem, ou avisa que falta assinar. */
+export function useSignature() {
   const canvas = useRef<HTMLCanvasElement>(null);
   const drawing = useRef(false);
   const [length, setLength] = useState(0);
-  if (!o) return <Loading error={loadError} retry={reload} />;
-
   const point = (e: PointerEvent<HTMLCanvasElement>) => {
     const box = e.currentTarget.getBoundingClientRect();
     return [((e.clientX - box.left) / box.width) * WIDTH, ((e.clientY - box.top) / box.height) * HEIGHT] as const;
@@ -56,8 +49,23 @@ export function Sign() {
     context.lineTo(...point(e)); context.stroke();
     setLength((n) => n + 1);
   };
-  const clear = () => { canvas.current!.getContext('2d')!.clearRect(0, 0, WIDTH, HEIGHT); setLength(0); };
+  return {
+    clear: () => { canvas.current!.getContext('2d')!.clearRect(0, 0, WIDTH, HEIGHT); setLength(0); },
+    read: () => { if (length < 5) throw new ApiError(0, 'Assine no quadro antes de confirmar.'); return canvas.current!.toDataURL('image/png'); },
+    pad: (statement: ReactNode) => <div><p id="sign-label"><strong>{statement}</strong></p>
+      <canvas ref={canvas} width={WIDTH} height={HEIGHT} className="signature-pad" role="img" aria-labelledby="sign-label" onPointerDown={down} onPointerMove={move} onPointerUp={() => { drawing.current = false; }} onPointerCancel={() => { drawing.current = false; }} /></div>,
+  };
+}
 
+export function Sign() {
+  const { id, etapa } = useParams();
+  const stage: PhotoStage = etapa === 'retirada' ? 'out' : 'in';
+  const { shop } = useSession();
+  const navigate = useNavigate();
+  const { data: o, error: loadError, reload } = useGet<OrderDetail>(`/orders/${id}`);
+  const { busy, error, run } = useAction();
+  const signature = useSignature();
+  if (!o) return <Loading error={loadError} retry={reload} />;
   return (
     <div className="sheet sign">
       <header className="split"><div><h1>{stage === 'in' ? 'Entrada do aparelho' : 'Retirada do aparelho'}</h1><p>{shop.name}</p></div><strong className="total">OS {osNumber(o.id)}</strong></header>
@@ -66,7 +74,7 @@ export function Sign() {
         <div><dt>Recebido em</dt><dd>{formatDate(o.createdAt)}</dd></div>
         {stage === 'in' ? <><div><dt>Defeito relatado</dt><dd>{o.reportedIssue}</dd></div>
           {o.condition && <div><dt>Estado</dt><dd>{o.condition}</dd></div>}{o.accessories && <div><dt>Acessórios</dt><dd>{o.accessories}</dd></div>}</>
-          : o.items.length > 0 && o.quoteStatus !== 'rejected' && <div><dt>Serviço</dt><dd>{o.items.filter((i) => i.chosen).map((i) => i.description).join(', ')}. Total: {money(totalCents(o.items))}</dd></div>}
+          : o.items.length > 0 && o.quoteStatus !== 'rejected' && <div><dt>Serviço</dt><dd>{o.items.filter((i) => i.chosen).map((i) => i.description).join(', ')}. Total: {money(orderTotal(o))}</dd></div>}
       </dl>
       {stage === 'in' && o.checklist && <ChecklistView value={o.checklist} />}
       {feeText(o) && <p>{feeText(o)}</p>}
@@ -75,16 +83,14 @@ export function Sign() {
         e.preventDefault();
         const { name } = formValues(e.currentTarget);
         void run(async () => {
-          if (length < 5) throw new ApiError(0, 'Assine no quadro antes de confirmar.');
-          await api('POST', `/orders/${o.id}/signatures/${stage}`, { name, image: canvas.current!.toDataURL('image/png') });
+          await api('POST', `/orders/${o.id}/signatures/${stage}`, { name, image: signature.read() });
           void navigate(`/ordens/${o.id}`);
         });
       }}>
         <Field label="Nome de quem assina" name="name" required maxLength={120} autoComplete="off" defaultValue={o.customer.name} error={error} />
-        <div><p id="sign-label"><strong>{stage === 'in' ? 'Confirmo os dados acima e deixo o aparelho para análise.' : 'Confirmo que recebi o aparelho.'}</strong></p>
-          <canvas ref={canvas} width={WIDTH} height={HEIGHT} className="signature-pad" role="img" aria-labelledby="sign-label" onPointerDown={down} onPointerMove={move} onPointerUp={() => { drawing.current = false; }} onPointerCancel={() => { drawing.current = false; }} /></div>
+        {signature.pad(stage === 'in' ? 'Confirmo os dados acima e deixo o aparelho para análise.' : 'Confirmo que recebi o aparelho.')}
         <Alert error={error} />
-        <div className="actions"><button className="btn primary big" disabled={busy}>Confirmar assinatura</button><button type="button" className="btn big" onClick={clear}>Limpar</button><Link className="btn big" to={`/ordens/${o.id}`}>Voltar</Link></div>
+        <div className="actions"><button className="btn primary big" disabled={busy}>Confirmar assinatura</button><button type="button" className="btn big" onClick={signature.clear}>Limpar</button><Link className="btn big" to={`/ordens/${o.id}`}>Voltar</Link></div>
       </form>
     </div>
   );

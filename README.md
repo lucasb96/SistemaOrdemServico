@@ -19,8 +19,12 @@ Ordem de serviço para assistências técnicas de celular, informática e eletr�
 - Orçamento com peças e serviços, travado depois de liberado para o cliente
 - Opções no orçamento: o cliente escolhe entre alternativas, como peça original ou compatível, e tira o que não quiser
 - Link de acompanhamento, com aprovação ou recusa do orçamento
+- Desconto à parte, em reais ou percentual, com limite por funcionário e total no relatório
+- Orçamento rápido, para quem só perguntou o preço, com lembrete e abertura da ordem em um clique
 - Situação própria para quem espera peça, com fornecedor e previsão de chegada
 - Mensagens prontas para o WhatsApp, com textos que a loja pode mudar e pedido de avaliação no pós-venda
+- Aparelho em outra oficina, com prazo, custo no lucro e pagamento pelo caixa
+- Aparelho reserva emprestado ao cliente, com termo assinado e aviso de devolução
 - Histórico com anotações internas ou visíveis ao cliente
 - Técnico responsável por ordem e filtro "Só as minhas"
 - Pix com QR Code e copia e cola, já com o valor, no link do cliente e no balcão
@@ -28,6 +32,8 @@ Ordem de serviço para assistências técnicas de celular, informática e eletr�
 - Pagamentos com sinal, devolução e estorno; fechamento de caixa por dia
 - Venda a prazo, com parcelas, vencimentos e cobrança pelo WhatsApp
 - Lista de clientes que levaram o aparelho e ainda devem
+- Fatura para empresas, com várias ordens em um só pagamento
+- Sangria e reforço da gaveta, sem contar como despesa
 - Leitor de código de barras na venda e na entrada de estoque
 - Venda de balcão, com pagamento dividido, cliente, garantia, baixa no estoque e entrada no caixa
 - Recibo de vendas e pagamentos em bobina de 80 ou 58 mm, folha A4 ou WhatsApp
@@ -45,9 +51,13 @@ Ordem de serviço para assistências técnicas de celular, informática e eletr�
 - Serviços com preço pronto, que já trazem a peça para o orçamento
 - Estoque de peças, com baixa quando o conserto começa e aviso de reposição
 - Peças separadas para as ordens aprovadas, sem risco de sair em outra venda
-- Importação de clientes e peças de uma planilha
+- Peças com defeito a acertar com o fornecedor, com troca ou crédito
+- Etiquetas de produto com código de barras, em rolo ou folha A4
+- Importação de clientes e peças de uma planilha, que pode ser desfeita
 - Garantia calculada na entrega, com nova ordem ligada à original
 - Relatórios de recebimentos, entregas, custo de peças e comissão por técnico
+- Tempo de conserto por etapa e prazo para prometer por tipo de aparelho
+- Custo dos retornos em garantia por técnico, peça e fornecedor
 - Pagamento de comissões por período, com demonstrativo para assinar
 - Serviços, peças e marcas que dão mais lucro, e peças paradas no estoque
 - Planilha do Excel com caixa, vendas, entregas e fechamentos do período

@@ -1,14 +1,15 @@
 import { Copy, ExternalLink, Plus, Printer, QrCode, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
-import { hasOptions, type Item, pickItem, MANUAL_STATUSES, type ManualStatus, type OrderDetail, type Part, type Service, type Status, STATUS_LABEL, statusBlock, totalCents } from '../../shared/domain.ts';
+import { type Discount, discountLimit, discountOf, hasOptions, type Item, orderTotal, pickItem, MANUAL_STATUSES, type ManualStatus, type OrderDetail, type Part, type Service, type Status, STATUS_LABEL, statusBlock, totalCents } from '../../shared/domain.ts';
 import type { MessageKind } from '../../shared/messages.ts';
 import { useSession } from '../App.tsx';
-import { api, centsToInput, deviceName, feeText, formatDate, isExpired, formatDateTime, formValues, isLate, isLocalUrl, money, osNumber, parseMoney, readMoney, toast, today, trackingUrl, useAction, useGet } from '../lib.ts';
+import { api, centsToInput, deviceName, feeText, formatDate, isExpired, formatDateTime, formValues, isLate, isLocalUrl, money, osNumber, parseMoney, percentToInput, readMoney, readPercent, toast, today, trackingUrl, useAction, useGet } from '../lib.ts';
 import { Alert, Area, Field, Loading, StatusBadge, Steps, Tag, WhatsApp } from '../ui.tsx';
 import { OrderChecklist } from './Checklist.tsx';
 import { DeviceFields } from './DeviceFields.tsx';
 import { DeviceHistory } from './DeviceHistory.tsx';
+import { OrderOutside } from './Outside.tsx';
 import { balanceOf, Payments } from './Payments.tsx';
 import { OrderPhotos } from './Photos.tsx';
 import { OrderSignatures } from './Sign.tsx';
@@ -35,6 +36,7 @@ export function Order() {
           <Quote key={`${order.quoteVersion}-${order.quoteStatus}`} {...props} />
           <Fee {...props} />
           <Payments {...props} />
+          <OrderOutside {...props} />
           <OrderChecklist {...props} />
           <OrderSignatures order={order} />
           <OrderPhotos {...props} />
@@ -63,7 +65,9 @@ function Progress({ order, onChange }: Props) {
   const set = (status: ManualStatus) => {
     if (status === 'canceled' && !confirm('Cancelar esta ordem? Peças já retiradas voltam ao estoque.')) return;
     const balance = balanceOf(order);
-    if (status === 'delivered' && balance > 0 && !confirm(`Ainda falta receber ${money(balance)}. Entregar mesmo assim?`)) return;
+    const loan = order.loans.find((l) => !l.returnedDay);
+    if ((status === 'delivered' || status === 'canceled') && loan && !confirm(`${loan.loanerName}, o aparelho reserva, ainda está com o cliente. Continuar mesmo assim?`)) return;
+    if (status === 'delivered' && balance > 0 && order.customer.billingDays == null && !confirm(`Ainda falta receber ${money(balance)}. Entregar mesmo assim?`)) return;
     if (status === 'delivered' && order.checklist && !order.checklistOut && !confirm('A verificação da saída não foi feita. Sem ela, não há como provar que o aparelho saiu funcionando. Entregar mesmo assim?')) return;
     void run(async () => onChange(await api('POST', `/orders/${order.id}/status`, { status })), status === 'canceled' ? 'Ordem cancelada' : `Situação: ${STATUS_LABEL[status]}`);
   };
@@ -158,11 +162,12 @@ function Quote({ order, onChange }: Props) {
   if (!editable) return (
     <section className="card stack">
       <h2>Orçamento</h2>
-      {choosing ? <><p className="muted">O cliente escolhe pelo link. Se ele responder para você, marque a escolha aqui e registre a aprovação.</p><ChooseItems items={picked} onPick={(id) => setPicked(pickItem(picked, id))} /></> : <ItemList order={order} />}
+      {choosing ? <><p className="muted">O cliente escolhe pelo link. Se ele responder para você, marque a escolha aqui e registre a aprovação.</p><ChooseItems items={picked} discount={order} onPick={(id) => setPicked(pickItem(picked, id))} /></> : <ItemList order={order} />}
+      <DiscountForm order={order} onChange={onChange} />
       <Reserved order={order} />
       {order.quoteStatus === 'sent' && order.quoteUntil && <p className={isExpired(order) ? 'note' : 'muted'}>{isExpired(order) ? `Venceu em ${formatDate(order.quoteUntil)}. O cliente não consegue mais aprovar pelo link. Confira os preços e renove, ou registre a resposta aqui.` : `Vale até ${formatDate(order.quoteUntil)}.`}</p>}
       {order.quoteStatus === 'sent' && <div className="actions">
-        <button className="btn primary" disabled={busy || !picked.some((i) => i.chosen)} onClick={() => act('approve')}>Cliente aprovou{choosing && ` ${money(totalCents(picked))}`}</button>
+        <button className="btn primary" disabled={busy || !picked.some((i) => i.chosen)} onClick={() => act('approve')}>Cliente aprovou{choosing && ` ${money(orderTotal({ ...order, items: picked }))}`}</button>
         <button className="btn" disabled={busy} onClick={() => act('reject')}>Cliente recusou</button>
         {order.quoteUntil && <button className="btn" disabled={busy} onClick={() => act('renew')}>Renovar prazo</button>}
       </div>}
@@ -216,7 +221,9 @@ function Quote({ order, onChange }: Props) {
           const part = parts.data?.find((p) => p.id === Number(e.target.value));
           if (part) add(partDraft(part));
         }}><option value="">Peça do estoque…</option>{parts.data.filter((p) => p.active).map((p) => <option key={p.id} value={p.id}>{p.name} ({p.quantity} em estoque{p.reserved > 0 && `, ${p.reserved} ${p.reserved === 1 ? 'reservada' : 'reservadas'}`})</option>)}</select>}</div>
-        <strong className="total">{money(totalCents(items))}</strong></div>
+        <strong className="total">{money(orderTotal({ ...order, items }))}</strong></div>
+      {discountOf(order, totalCents(items)) > 0 && <p className="muted">{money(totalCents(items))} menos {money(discountOf(order, totalCents(items)))} de desconto.</p>}
+      <DiscountForm order={order} onChange={onChange} />
       {alone && <p className="field-error" role="status">Adicione outra opção de {alone.choice.trim()}, ou deixe o item como sempre incluído.</p>}
       {filled.some((r) => r.mode !== 'fixed') && !alone && <p className="muted">O total usa a opção sugerida e os itens que podem ser tirados. O cliente vê os preços e escolhe pelo link.</p>}
       {!complete && <p className="muted">Preencha descrição, quantidade e valor de cada item para salvar.</p>}
@@ -226,6 +233,35 @@ function Quote({ order, onChange }: Props) {
       </div>
       <Alert error={error} />
     </section>
+  );
+}
+
+/** O desconto fica à parte dos itens, para aparecer ao cliente e somar no relatório. */
+function DiscountForm({ order, onChange }: Props) {
+  const { can, user } = useSession();
+  const { busy, error, run } = useAction();
+  const [open, setOpen] = useState(false);
+  const [percent, setPercent] = useState(order.discountBps > 0);
+  const given = order.discountBps > 0 || order.discountCents > 0;
+  const limit = discountLimit(user);
+  if (!can('discount') || !order.items.length || order.quoteStatus === 'rejected' || order.status === 'delivered' || order.status === 'canceled') return null;
+  if (!open) return <div><button type="button" className="btn quiet" onClick={() => setOpen(true)}>{given ? 'Alterar desconto' : 'Dar desconto'}</button></div>;
+  const save = (body: Partial<Discount>) => run(async () => { onChange(await api('PUT', `/orders/${order.id}/discount`, body)); setOpen(false); }, 'Desconto salvo');
+  return (
+    <form className="stack next" onSubmit={(e) => {
+      e.preventDefault();
+      const values = formValues(e.currentTarget);
+      void run(async () => { onChange(await api('PUT', `/orders/${order.id}/discount`, percent ? { discountBps: readPercent(values, 'discount') } : { discountCents: readMoney(values, 'discount') })); setOpen(false); }, 'Desconto salvo');
+    }}>
+      <div className="grid">
+        <div className="field"><label htmlFor="discount-kind">Desconto em</label><select id="discount-kind" value={percent ? 'percent' : 'cents'} onChange={(e) => setPercent(e.target.value === 'percent')}><option value="cents">Reais</option><option value="percent">Percentual</option></select></div>
+        <Field key={String(percent)} label={percent ? 'Percentual' : 'Valor em reais'} name="discount" inputMode="decimal" required autoFocus defaultValue={percent ? (order.discountBps ? percentToInput(order.discountBps) : '') : order.discountCents ? centsToInput(order.discountCents) : ''} error={error}
+          hint={[limit < 10_000 && `Seu limite é de ${percentToInput(limit)}%`, order.quoteStatus !== 'none' && 'O cliente já viu o orçamento, então só dá para aumentar'].filter(Boolean).join('. ')} />
+      </div>
+      <p className="muted">Vale sobre os itens já salvos do orçamento.</p>
+      <Alert error={error} />
+      <div className="actions"><button className="btn primary" disabled={busy}>Salvar desconto</button>{given && order.quoteStatus === 'none' && <button type="button" className="btn" disabled={busy} onClick={() => void save({})}>Tirar desconto</button>}<button type="button" className="btn" onClick={() => setOpen(false)}>Descartar</button></div>
+    </form>
   );
 }
 
@@ -267,7 +303,7 @@ function Reserved({ order }: { order: OrderDetail }) {
 
 type Choosable = Omit<Item, 'partId'>;
 /** Escolha entre as opções do orçamento, igual para o cliente e para a equipe. */
-export function ChooseItems<T extends Choosable>({ items, onPick }: { items: T[]; onPick: (id: number) => void }) {
+export function ChooseItems<T extends Choosable>({ items, discount, onPick }: { items: T[]; discount: Discount; onPick: (id: number) => void }) {
   const groups = [...new Set(items.map((i) => i.choice).filter(Boolean))];
   const Price = ({ i }: { i: T }) => <span className="num">{money(i.quantity * i.unitCents)}</span>;
   const Name = ({ i }: { i: T }) => <span>{i.description}{i.quantity > 1 && <small>{i.quantity} × {money(i.unitCents)}</small>}</span>;
@@ -280,17 +316,20 @@ export function ChooseItems<T extends Choosable>({ items, onPick }: { items: T[]
       {fixed.length > 0 && <table className="lines"><tbody>{fixed.map((i) => <tr key={i.id}><td><Name i={i} /></td><td className="num"><Price i={i} /></td></tr>)}</tbody></table>}
       {optional.length > 0 && <fieldset className="options"><legend>Opcionais: desmarque o que não quiser</legend>{optional.map((i) => (
         <label key={i.id}><input type="checkbox" checked={i.chosen} onChange={() => onPick(i.id)} /><Name i={i} /><Price i={i} /></label>))}</fieldset>}
-      <div className="split" role="status"><h3>Total</h3><strong className="total">{money(totalCents(items))}</strong></div>
+      {discountOf(discount, totalCents(items)) > 0 && <div className="split"><span>Desconto</span><span>− {money(discountOf(discount, totalCents(items)))}</span></div>}
+      <div className="split" role="status"><h3>Total</h3><strong className="total">{money(orderTotal({ ...discount, items }))}</strong></div>
     </div>
   );
 }
 
-export function ItemList({ order, chosenOnly }: { order: { items: Choosable[] }; chosenOnly?: boolean }) {
+export function ItemList({ order, chosenOnly }: { order: Discount & { items: Choosable[] }; chosenOnly?: boolean }) {
+  const discount = discountOf(order, totalCents(order.items));
   if (!order.items.length) return <p className="muted">Sem itens.</p>;
   return (
     <table className="lines"><tbody>
       {order.items.filter((i) => i.chosen || !chosenOnly).map((i, n) => <tr key={n} className={i.chosen ? undefined : 'voided'}><td>{i.description}<small>{i.kind === 'part' ? 'Peça' : 'Serviço'}{!i.chosen && ', não escolhido'}{i.quantity > 1 && `, ${i.quantity} × ${money(i.unitCents)}`}</small></td><td className="num">{money(i.quantity * i.unitCents)}</td></tr>)}
-    </tbody><tfoot><tr><th scope="row">Total</th><td className="num">{money(totalCents(order.items))}</td></tr></tfoot></table>
+      {discount > 0 && <tr><td>Desconto{order.discountBps > 0 && ` de ${percentToInput(order.discountBps)}%`}</td><td className="num">− {money(discount)}</td></tr>}
+    </tbody><tfoot><tr><th scope="row">Total</th><td className="num">{money(orderTotal(order))}</td></tr></tfoot></table>
   );
 }
 
@@ -324,16 +363,18 @@ function CustomerCard({ order, onChange }: Props) {
   const [manual, setManual] = useState('');
   const url = trackingUrl(shop, order.token);
   const balance = balanceOf(order);
+  // Empresa com fatura é cobrada pela fatura.
+  const owes = order.status === 'delivered' && balance > 0 && order.customer.billingDays == null && !order.invoiceId;
   const contact = (label: string, kind?: MessageKind) => <WhatsApp key={label} shop={shop} order={{ ...order, customerName: order.customer.name, customerPhone: order.customer.phone }} label={label}
-    {...(kind && { kind })} cents={balance} primary={!(kind === 'review' && balance > 0)} onSent={onChange} />;
+    {...(kind && { kind })} cents={balance} primary={!(kind === 'review' && owes)} onSent={onChange} />;
   const served = order.status === 'delivered' && order.quoteStatus !== 'rejected';
   return (
     <section className="card stack">
       <h2>Cliente</h2>
       <p><Link to={`/clientes/${order.customer.id}`}><strong>{order.customer.name}</strong></Link><br />{order.customer.phone}</p>
       <div className="actions">
-        {order.status === 'delivered' && balance > 0 && contact('Cobrar no WhatsApp', 'debt')}
-        {served ? contact('Pedir avaliação', 'review') : !(order.status === 'delivered' && balance > 0) && contact('Avisar no WhatsApp')}
+        {owes && contact('Cobrar no WhatsApp', 'debt')}
+        {served ? contact('Pedir avaliação', 'review') : !owes && contact('Avisar no WhatsApp')}
         <button className="btn" onClick={async () => { try { await navigator.clipboard.writeText(url); toast('Link copiado'); } catch { setManual(url); } }}><Copy aria-hidden />Copiar link</button>
         <a className="btn" href={`/acompanhar/${order.token}`} target="_blank" rel="noreferrer"><ExternalLink aria-hidden />Ver como cliente</a>
       </div>

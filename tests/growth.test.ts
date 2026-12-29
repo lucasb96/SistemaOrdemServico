@@ -135,7 +135,7 @@ test('permissões: cada pessoa só faz o que foi marcado, e o administrador faz 
   assert.equal(await status(attendant, 'PUT', '/parts/1', priced), 403, 'estoque não inclui preço');
   assert.equal(await status(attendant, 'PUT', '/parts/1', { ...part, minQuantity: 3 }), 200);
   const log = (await staff<{ entries: { message: string }[] }>('GET', '/admin/audit?area=users')).data.entries[0]!.message;
-  assert.match(log, /Permissões: de vender abaixo.* para dar entrada/);
+  assert.match(log, /Permissões: de dar desconto.* para dar entrada/);
 });
 
 test('atualização mantém o que os técnicos já podiam e os vínculos dos usuários', () => {

@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router';
-import { dueCents, METHOD_LABEL, methodText, money, type OrderDetail, type SaleDetail, signedCents, totalCents, type UsedDetail } from '../../shared/domain.ts';
+import { dueCents, METHOD_LABEL, methodText, money, type OrderDetail, type SaleDetail, orderTotal, signedCents, type UsedDetail } from '../../shared/domain.ts';
 import { useSession } from '../App.tsx';
 import { deviceName, formatDate, formatDateTime, osNumber, useGet } from '../lib.ts';
 import { Loading } from '../ui.tsx';
@@ -51,7 +51,7 @@ export function SaleReceipt() {
   if (!s) return <Loading error={error} retry={reload} />;
   const returns = s.returns.filter((r) => !r.voided);
   return <ReceiptPage title={`Venda ${osNumber(s.id)}`} date={formatDateTime(s.createdAt)} back={`/vendas/${s.id}`} customer={s.customerName}
-    rows={s.items.map((i) => [i.description, money(i.quantity * i.unitCents), i.quantity > 1 ? `${i.quantity} × ${money(i.unitCents)}` : undefined] as Row)} total={['Total', money(s.totalCents)]}
+    rows={[...s.items.map((i) => [i.description, money(i.quantity * i.unitCents), i.quantity > 1 ? `${i.quantity} × ${money(i.unitCents)}` : undefined] as Row), ...(s.discountCents ? [['Desconto', `− ${money(s.discountCents)}`] as Row] : [])]} total={['Total', money(s.totalCents)]}
     after={[...(s.creditCents ? [[`Troca da venda ${osNumber(s.exchangeOf ?? 0)}`, money(s.creditCents)] as Row] : []), ...s.payments.map((p): Row => [methodText(p), money(p.amountCents)]),
       ...s.installments.map((i): Row => [`Parcela ${i.number} de ${s.installments.length}`, money(i.amountCents), i.paidCents >= i.amountCents ? 'Paga' : `Vence em ${formatDate(i.due)}${i.paidCents ? `, faltam ${money(i.amountCents - i.paidCents)}` : ''}`]),
       ...(s.owedCents && s.owedCents < s.totalCents ? [['Falta pagar', money(s.owedCents)] as Row] : []),
@@ -65,7 +65,7 @@ export function PaymentReceipt() {
   if (!o) return <Loading error={error} retry={reload} />;
   const p = o.payments.find((x) => x.id === Number(pagamento));
   if (!p) return <div className="empty"><p>Pagamento não encontrado.</p><Link className="btn" to={`/ordens/${id}`}>Voltar para a ordem</Link></div>;
-  const due = dueCents(o, totalCents(o.items));
+  const due = dueCents(o, orderTotal(o));
   const paid = o.payments.filter((x) => x.id <= p.id).reduce((n, x) => n + signedCents(x), 0);
   return <ReceiptPage title={`${p.kind === 'refund' ? 'Devolução' : 'Pagamento'} da ordem ${osNumber(o.id)}`} date={formatDateTime(p.createdAt)} back={`/ordens/${o.id}`} customer={o.customer.name}
     rows={[[`${o.deviceType} ${deviceName(o)}`, '', o.serial ? `Série ${o.serial}` : undefined]]} total={[p.kind === 'refund' ? 'Devolvido' : 'Recebido', money(p.amountCents)]}

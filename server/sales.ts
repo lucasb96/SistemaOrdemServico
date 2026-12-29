@@ -3,7 +3,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { Hono } from 'hono';
 import { z } from 'zod';
 import {
-  can, cardFee, type Expense, MAX_SALE_INSTALLMENTS, type ExpenseKind, MANUAL_EXPENSE_KINDS, METHODS, type Method, money, type Sale, type SaleDetail, type SaleItem, type SaleList, type SalePayment, type SaleReturn, type Service, type Shop, totalCents, type User,
+  can, cardFee, discountLimit, type Expense, MAX_SALE_INSTALLMENTS, type ExpenseKind, MANUAL_EXPENSE_KINDS, METHODS, type Method, money, type Sale, type SaleDetail, type SaleItem, type SaleList, type SalePayment, type SaleReturn, type Service, type Shop, returnCents, spreadCents, totalCents, type User,
 } from '../shared/domain.ts';
 import { requires } from './access.ts';
 import { type Audit, describeChanges } from './audit.ts';
@@ -11,6 +11,7 @@ import { abateInstallments, cardInstallments, installmentsOf, owedOf, receiptsOf
 import { customerChoice, type Customers } from './customers.ts';
 import { transaction } from './db.ts';
 import { addDays, body, cents, fail, idParam, localDay, now, queries, required, text } from './http.ts';
+import { cancelReturnedClaims, claimReturned } from './outside.ts';
 import { checkFree } from './shopping.ts';
 import { moveStock } from './stock.ts';
 
@@ -21,19 +22,21 @@ export const yesNo = (value: boolean) => (value ? 'sim' : 'não');
 const SALE = `SELECT s.id, s.day, s.note, s.created_at createdAt, s.voided_at IS NOT NULL voided, u.name author,
   s.customer_id customerId, c.name customerName, c.phone customerPhone, s.warranty_until warrantyUntil, s.credit_cents creditCents
   FROM sales s JOIN users u ON u.id = s.user_id LEFT JOIN customers c ON c.id = s.customer_id`;
+export const percentText = (bps: number) => `${(bps / 100).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%`;
 const DAY_CLOSED = 'O caixa de hoje já foi fechado. Um administrador pode reabri-lo.';
 
 export const isDayClosed = (db: DatabaseSync, d: string) => queries(db).get('SELECT 1 FROM cash_closings WHERE day = ?', d) !== undefined;
 type Args = (string | number)[];
 export function readSales(db: DatabaseSync, where: string, ...args: Args): Sale[] {
   const { all } = queries(db);
-  return all<Omit<Sale, 'items' | 'payments' | 'totalCents' | 'installments' | 'owedCents'>>(`${SALE} WHERE ${where}`, ...args).map((s) => {
-    const items = all<SaleItem>(`SELECT i.id, i.description, i.quantity, i.unit_cents unitCents, i.part_id partId, i.device_id deviceId,
+  return all<Omit<Sale, 'items' | 'payments' | 'totalCents' | 'discountCents' | 'installments' | 'owedCents'>>(`${SALE} WHERE ${where}`, ...args).map((s) => {
+    const items = all<SaleItem>(`SELECT i.id, i.description, i.quantity, i.unit_cents unitCents, i.discount_cents discountCents, i.part_id partId, i.device_id deviceId,
       (SELECT COALESCE(SUM(ri.quantity), 0) FROM sale_return_items ri JOIN sale_returns r ON r.id = ri.return_id WHERE ri.sale_item_id = i.id AND r.voided_at IS NULL) returned
       FROM sale_items i WHERE i.sale_id = ? ORDER BY i.id`, s.id);
     const payments = all<SalePayment>('SELECT method, installments, amount_cents amountCents FROM sale_payments WHERE sale_id = ? ORDER BY id', s.id);
     const installments = installmentsOf(db, s.id);
-    return { ...s, voided: Boolean(s.voided), payments, items, totalCents: totalCents(items), installments, owedCents: s.voided ? 0 : owedOf(installments) };
+    const discountCents = items.reduce((n, i) => n + i.discountCents, 0);
+    return { ...s, voided: Boolean(s.voided), payments, items, totalCents: totalCents(items) - discountCents, discountCents, installments, owedCents: s.voided ? 0 : owedOf(installments) };
   });
 }
 export const salesOf = (db: DatabaseSync, d: string) => readSales(db, 's.day = ? ORDER BY s.id', d);
@@ -42,9 +45,9 @@ export function readReturns(db: DatabaseSync, where: string, ...args: Args): Sal
   return all<Omit<SaleReturn, 'items' | 'valueCents'>>(`SELECT r.id, r.sale_id saleId, r.exchange_sale_id exchangeSaleId, r.day, r.reason, r.method, r.amount_cents amountCents, r.created_at createdAt,
       (SELECT COALESCE(SUM(amount_cents), 0) FROM installment_payments WHERE return_id = r.id) abatedCents,
       r.voided_at IS NOT NULL voided, u.name author FROM sale_returns r JOIN users u ON u.id = r.user_id WHERE ${where} ORDER BY r.id`, ...args).map((r) => {
-    const items = all<SaleReturn['items'][number]>(`SELECT i.description, ri.quantity, i.unit_cents unitCents, ri.restock FROM sale_return_items ri JOIN sale_items i ON i.id = ri.sale_item_id
+    const items = all<SaleReturn['items'][number]>(`SELECT i.description, ri.quantity, ri.quantity * i.unit_cents - ri.discount_cents valueCents, ri.restock FROM sale_return_items ri JOIN sale_items i ON i.id = ri.sale_item_id
       WHERE ri.return_id = ? ORDER BY i.id`, r.id).map((i) => ({ ...i, restock: Boolean(i.restock) }));
-    return { ...r, voided: Boolean(r.voided), items, valueCents: totalCents(items) };
+    return { ...r, voided: Boolean(r.voided), items, valueCents: items.reduce((n, i) => n + i.valueCents, 0) };
   });
 }
 export const expensesOf = (db: DatabaseSync, d: string) => queries(db).all<Expense>(
@@ -79,10 +82,13 @@ export function registerSalesRoutes(api: Hono<Env>, db: DatabaseSync, { audit, s
       if (back.quantity > left) fail(409, left ? `${item.description}: só dá para devolver ${left}.` : `${item.description} já foi devolvido.`);
       // Um aparelho usado sempre volta para a loja, mesmo com defeito.
       const restock = back.restock || item.deviceId !== null;
-      run('INSERT INTO sale_return_items (return_id, sale_item_id, quantity, restock) VALUES (?, ?, ?, ?)', id, item.id, back.quantity, restock ? 1 : 0);
+      // Só volta o que o cliente pagou, já sem a parte do desconto.
+      const paid = returnCents(item, back.quantity);
+      run('INSERT INTO sale_return_items (return_id, sale_item_id, quantity, restock, discount_cents) VALUES (?, ?, ?, ?, ?)', id, item.id, back.quantity, restock ? 1 : 0, back.quantity * item.unitCents - paid);
+      if (!restock && item.partId !== null) claimReturned(db, userId, id, item.partId, back.quantity, v.reason);
       if (restock && item.partId !== null) moveStock(db, item.partId, userId, back.quantity, `Devolução da venda ${saleId}`);
       if (item.deviceId !== null) run('UPDATE used_devices SET sale_id = NULL WHERE id = ?', item.deviceId);
-      value += back.quantity * item.unitCents;
+      value += paid;
     }
     return { id, value, free: value - abateInstallments(db, saleId, id, value, userId) };
   }
@@ -95,6 +101,7 @@ export function registerSalesRoutes(api: Hono<Env>, db: DatabaseSync, { audit, s
   }
   function undoReturn(id: number, userId: number) {
     const { saleId } = get<{ saleId: number }>('SELECT sale_id saleId FROM sale_returns WHERE id = ?', id)!;
+    cancelReturnedClaims(db, id);
     for (const i of all<{ partId: number | null; deviceId: number | null; quantity: number; restock: number }>(
       'SELECT i.part_id partId, i.device_id deviceId, ri.quantity, ri.restock FROM sale_return_items ri JOIN sale_items i ON i.id = ri.sale_item_id WHERE ri.return_id = ?', id)) {
       if (i.restock && i.partId !== null) moveStock(db, i.partId, userId, -i.quantity, `Devolução da venda ${saleId} cancelada`);
@@ -123,7 +130,7 @@ export function registerSalesRoutes(api: Hono<Env>, db: DatabaseSync, { audit, s
       ...customerChoice, warrantyDays: z.int().min(0).max(3650).optional(),
       payments: z.array(z.object({ method: z.enum(METHODS), installments: cardInstallments, amountCents: cents.min(1, 'Informe um valor maior que zero.') })).max(METHODS.length),
       installments: z.array(z.object({ due: z.iso.date('Data inválida.'), amountCents: cents.min(1, 'Informe um valor maior que zero.') })).max(MAX_SALE_INSTALLMENTS, `Use até ${MAX_SALE_INSTALLMENTS} parcelas.`).default([]),
-      useReserved: z.boolean().default(false), note: text(200).default(''),
+      useReserved: z.boolean().default(false), note: text(200).default(''), discountCents: cents.default(0),
       items: z.array(z.object({ description: required(200), quantity: z.int().min(1, 'Quantidade inválida.').max(9999), unitCents: cents, partId: z.int().nullable().default(null), deviceId: z.int().nullable().default(null) }))
         .min(1, 'Adicione pelo menos um item.').max(100),
       exchange: returnSchema.extend({ saleId: z.int() }).nullable().default(null),
@@ -134,7 +141,10 @@ export function registerSalesRoutes(api: Hono<Env>, db: DatabaseSync, { audit, s
     if (v.useReserved) requires(c, 'stock');
     const id = transaction(db, () => {
       const today = openDay();
-      const total = totalCents(v.items);
+      const gross = totalCents(v.items);
+      if (v.discountCents) requires(c, 'discount');
+      if (v.discountCents > gross) fail(400, 'O desconto não pode passar do total.');
+      const total = gross - v.discountCents;
       if (!total) fail(400, 'O total da venda precisa ser maior que zero.');
       const back = v.exchange && takeBack(v.exchange.saleId, v.exchange, user.id, today);
       const credit = Math.min(back?.free ?? 0, total);
@@ -153,25 +163,32 @@ export function registerSalesRoutes(api: Hono<Env>, db: DatabaseSync, { audit, s
         run('INSERT INTO sale_payments (sale_id, method, installments, amount_cents, fee_cents) VALUES (?, ?, ?, ?, ?)', saleId, p.method, installments, p.amountCents, cardFee(store, p.method, p.amountCents, installments));
       }
       for (const [i, p] of v.installments.entries()) run('INSERT INTO sale_installments (sale_id, number, due, amount_cents) VALUES (?, ?, ?, ?)', saleId, i + 1, p.due, p.amountCents);
-      const checkPrice = (name: string, price: number, unit: number) => { if (unit < price && !can(user, 'discount')) fail(403, `${name} custa ${money(price)}. Seu acesso não permite vender por menos.`); };
-      for (const item of v.items) {
+      // Baixar o preço do item também é desconto, então os dois contam para o limite da pessoa.
+      let listed = 0;
+      const checkPrice = (name: string, price: number, unit: number) => { if (unit < price && !can(user, 'discount')) fail(403, `${name} custa ${money(price)}. Seu acesso não permite vender por menos.`); return Math.max(price, unit); };
+      const discounts = spreadCents(v.discountCents, v.items.map((i) => i.quantity * i.unitCents));
+      for (const [index, item] of v.items.entries()) {
         let cost = 0;
+        let price = item.unitCents;
         if (item.deviceId !== null) {
           const device = get<{ price: number; cost: number; sale: number | null; canceled: string | null }>(`SELECT price_cents price, sale_id sale, canceled_at canceled,
             buy_cents + (SELECT COALESCE(SUM(amount_cents), 0) FROM used_costs WHERE device_id = d.id) cost FROM used_devices d WHERE id = ?`, item.deviceId) ?? fail(400, 'Aparelho usado não encontrado.');
           if (item.quantity !== 1 || item.partId !== null) fail(400, 'Cada aparelho usado é vendido em uma linha própria.');
           if (device.sale !== null || device.canceled) fail(409, `${item.description} não está mais à venda.`);
-          checkPrice(item.description, device.price, item.unitCents);
+          price = checkPrice(item.description, device.price, item.unitCents);
           run('UPDATE used_devices SET sale_id = ? WHERE id = ?', saleId, item.deviceId);
           cost = device.cost;
         } else if (item.partId !== null) {
           if (!v.useReserved) checkFree(db, item.partId, item.quantity);
           const part = moveStock(db, item.partId, user.id, -item.quantity, `Venda ${saleId}`);
-          checkPrice(part.name, part.price, item.unitCents);
+          price = checkPrice(part.name, part.price, item.unitCents);
           cost = part.cost;
         }
-        run('INSERT INTO sale_items (sale_id, part_id, device_id, description, quantity, unit_cents, cost_cents) VALUES (?, ?, ?, ?, ?, ?, ?)', saleId, item.partId, item.deviceId, item.description, item.quantity, item.unitCents, cost);
+        listed += price * item.quantity;
+        run('INSERT INTO sale_items (sale_id, part_id, device_id, description, quantity, unit_cents, cost_cents, discount_cents) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', saleId, item.partId, item.deviceId, item.description, item.quantity, item.unitCents, cost, discounts[index]!);
       }
+      const limit = discountLimit(user);
+      if (can(user, 'discount') && (listed - total) * 10_000 > limit * listed) fail(403, `O desconto é de ${percentText(((listed - total) * 10_000) / listed)}, e o seu limite é de ${percentText(limit)}. Peça a um administrador.`);
       if (back) {
         payBack(back.id, back.free - credit, v.exchange!.method, saleId);
         audit(user.id, 'money', `Troca da venda ${v.exchange!.saleId} pela venda ${saleId}: ${money(back.value)} em produtos devolvidos`);
@@ -270,6 +287,7 @@ export function registerExpenseRoutes(api: Hono<Env>, db: DatabaseSync, audit: A
       if (e.voided) fail(409, `A despesa de ${money(e.cents)} já foi cancelada.`);
       if (get('SELECT 1 FROM used_devices WHERE expense_id = ?', idParam(c)) || get('SELECT 1 FROM used_costs WHERE expense_id = ?', idParam(c))) fail(409, 'Esta despesa é de um aparelho usado. Cancele a compra ou o gasto em Usados.');
       if (get('SELECT 1 FROM commission_payments WHERE expense_id = ?', idParam(c))) fail(409, 'Esta despesa é o pagamento de uma comissão. Cancele em Comissões.');
+      if (get('SELECT 1 FROM outsourced WHERE expense_id = ?', idParam(c))) fail(409, 'Esta despesa é de outra oficina. Desfaça o pagamento em Fora da loja.');
       run('UPDATE expenses SET voided_at = ? WHERE id = ?', now(), idParam(c));
       // A conta que gerou esta despesa volta a ficar em aberto.
       run('UPDATE bills SET expense_id = NULL WHERE expense_id = ?', idParam(c));

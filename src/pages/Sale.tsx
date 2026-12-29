@@ -1,7 +1,7 @@
 import { Receipt as ReceiptIcon, MessageCircle, Search, ShoppingBag } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
-import { METHOD_LABEL, type Method, methodText, money, type Sale, type SaleDetail, type SaleInstallment, type SaleList } from '../../shared/domain.ts';
+import { METHOD_LABEL, type Method, methodText, money, returnCents, type Sale, type SaleDetail, type SaleInstallment, type SaleList } from '../../shared/domain.ts';
 import { useSession } from '../App.tsx';
 import { ago, api, centsToInput, formatDate, formatDateTime, osNumber, parseMoney, saleText, today, useAction, useGet, whatsappUrl } from '../lib.ts';
 import { Alert, Empty, Loading, MethodSelect, PageHead } from '../ui.tsx';
@@ -58,7 +58,8 @@ export function SalePage() {
       <div className="columns">
         <div className="stack">
           <section className="card stack"><h2>Produtos</h2>
-            <table className="lines"><tbody>{s.items.map((i) => <tr key={i.id}><td>{i.description}<small>{[i.quantity > 1 && `${i.quantity} × ${money(i.unitCents)}`, i.returned > 0 && (i.returned === i.quantity ? 'Devolvido' : `${i.returned} de ${i.quantity} devolvidos`)].filter(Boolean).join(', ')}</small></td><td className="num">{money(i.quantity * i.unitCents)}</td></tr>)}</tbody>
+            <table className="lines"><tbody>{s.items.map((i) => <tr key={i.id}><td>{i.description}<small>{[i.quantity > 1 && `${i.quantity} × ${money(i.unitCents)}`, i.returned > 0 && (i.returned === i.quantity ? 'Devolvido' : `${i.returned} de ${i.quantity} devolvidos`)].filter(Boolean).join(', ')}</small></td><td className="num">{money(i.quantity * i.unitCents)}</td></tr>)}
+              {s.discountCents > 0 && <tr><td>Desconto</td><td className="num">− {money(s.discountCents)}</td></tr>}</tbody>
               <tfoot><tr><th scope="row">Total</th><td className="num">{money(s.totalCents)}</td></tr></tfoot></table>
             <p className="muted">{saleMethods(s)}{s.exchangeOf && <>. Troca da <Link to={`/vendas/${s.exchangeOf}`}>venda {osNumber(s.exchangeOf)}</Link>, com crédito de {money(s.creditCents)}</>}</p>
             {s.note && <p>{s.note}</p>}
@@ -133,7 +134,8 @@ function ReturnForm({ sale, onDone }: { sale: SaleDetail; onDone: (s: SaleDetail
   const left = sale.items.filter((i) => i.quantity > i.returned);
   const chosen = left.map((i) => ({ item: i, quantity: Number(lines[i.id]?.quantity || 0), restock: lines[i.id]?.restock ?? true })).filter((x) => x.quantity > 0);
   const wrong = left.some((i) => { const q = lines[i.id]?.quantity; return !!q && (!/^\d+$/.test(q) || Number(q) > i.quantity - i.returned); });
-  const value = chosen.reduce((n, x) => n + x.quantity * x.item.unitCents, 0);
+  // Volta o que o cliente pagou, já sem a parte do desconto.
+  const value = wrong ? 0 : chosen.reduce((n, x) => n + returnCents(x.item, x.quantity), 0);
   // Uma devolução paga primeiro o que o cliente ainda deve.
   const abated = Math.min(value, sale.owedCents);
   const free = value - abated;

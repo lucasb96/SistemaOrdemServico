@@ -88,6 +88,7 @@ await call('PUT', `/orders/${choice}`, { ...option, diagnosis: 'Só a tela foi a
 await call('PUT', `/orders/${choice}/items`, { items: [
   { kind: 'part', description: 'Tela original', quantity: 1, unitCents: 89000, choice: 'Tela', chosen: false }, { kind: 'part', description: 'Tela compatível', quantity: 1, unitCents: 48000, choice: 'Tela', partId: parts['Tela compatível'] },
   { kind: 'service', description: 'Troca de tela', quantity: 1, unitCents: 12000 }, { kind: 'part', description: 'Película de vidro', quantity: 1, unitCents: 3000, optional: true, partId: parts['Película de vidro'] }] });
+await call('PUT', `/orders/${choice}/discount`, { discountBps: 500 });
 await call('POST', `/orders/${choice}/quote`, { action: 'send' });
 const { id: held } = await call<{ id: number }>('POST', '/orders', { ...option, model: 'iPhone XR', reportedIssue: 'Bateria inchada', customer: { name: 'Davi Moreira', phone: '(11) 95555-0222' }, technicianId: 2 });
 await call('PUT', `/orders/${held}/items`, { items: [{ kind: 'part', description: 'Bateria', quantity: 1, unitCents: 18900, partId: parts['Bateria'] }, { kind: 'service', description: 'Troca de bateria', quantity: 1, unitCents: 8000 }] });
@@ -103,5 +104,39 @@ for (const [description, unitCents] of [['Smartwatch', 69_000], ['Fone Bluetooth
   const { id } = await call<{ id: number }>('POST', '/sales', { payments: [{ method: 'credit', installments: 3, amountCents: unitCents }], items: [{ description, quantity: 1, unitCents }] });
   db.prepare('UPDATE sales SET day = ?, created_at = ? WHERE id = ?').run(past, `${past}T15:00:00.000Z`, id);
 }
+// Orçamento rápido, outra oficina, aparelho reserva, peça com defeito, garantia e empresa com fatura.
+for (const [name, phone, brand, model, service, priceCents, ago] of [['Vera Pontes', '(11) 95555-0266', 'Motorola', 'Moto G52', 'Troca de tela', 38_000, 3], ['Caio Brito', '(11) 95555-0244', 'Samsung', 'Galaxy A32', 'Troca de bateria', 21_000, 0], ['Lúcia Prates', '(11) 95555-0255', 'Apple', 'iPhone 8', 'Troca de tela', 32_000, 12]] as const) {
+  const { id } = await call<{ id: number }>('POST', '/estimates', { name, phone, deviceType: 'Celular', brand, model, service, priceCents });
+  db.prepare('UPDATE estimates SET created_at = ? WHERE id = ?').run(instant(-ago), id);
+  if (ago === 12) await call('POST', `/estimates/${id}/lost`, { reason: 'Achou caro' });
+}
+await call('POST', '/orders/3/outsourced', { provider: 'Placa Certa', phone: '(11) 5555-0177', description: 'Troca do chip de vídeo', costCents: 22_000, due: day(-1) });
+db.prepare('UPDATE outsourced SET sent_day = ?').run(day(-5));
+for (const [name, serial] of [['Moto G22 azul', '356789010000789'], ['Galaxy A03 preto', '356789010000790']]) await call('POST', '/loaners', { name, serial, notes: '' });
+await call('POST', '/orders/5/loans', { loanerId: 1, due: day(5), condition: 'Sem riscos na tela', accessories: 'Carregador' });
+await call('POST', '/claims', { partId: parts['Tela compatível'], quantity: 1, reason: 'Mancha no canto da tela', fromStock: true });
+const { id: again } = await call<{ id: number }>('POST', '/orders/4/warranty', { reportedIssue: 'Voltou a não carregar' });
+await call('PUT', `/orders/${again}/items`, { items: [{ kind: 'part', description: 'Conector de carga', quantity: 1, unitCents: 0, partId: parts['Conector de carga'] }] });
+await call('POST', '/claims', { partId: parts['Conector de carga'], quantity: 1, reason: 'Parou em menos de uma semana', orderId: again, fromStock: false });
+/** Espalha as etapas de uma ordem entregue entre dois dias, para o relatório de tempo. */
+const spread = (id: number, from: number, to: number) => {
+  const stages = db.prepare('SELECT id FROM order_stages WHERE order_id = ? ORDER BY id').all(id) as { id: number }[];
+  for (const [i, s] of stages.entries()) db.prepare('UPDATE order_stages SET at = ? WHERE id = ?').run(instant(from + ((to - from) * i) / Math.max(1, stages.length - 1)), s.id);
+  db.prepare('UPDATE orders SET created_at = ?, delivered_at = ? WHERE id = ?').run(instant(from), instant(to), id);
+};
+spread(4, -6, -4);
+const fleet: number[] = [];
+for (const [index, [deviceType, brand, model, reportedIssue, description, unitCents]] of ([['Notebook', 'Dell', 'Latitude 5420', 'Não liga', 'Reparo na placa', 42_000], ['Notebook', 'Lenovo', 'ThinkPad E14', 'Tela piscando', 'Troca do cabo da tela', 26_000], ['Impressora', 'HP', 'LaserJet 107w', 'Mancha o papel', 'Limpeza e troca do rolo', 19_000]] as const).entries()) {
+  const { id } = await call<{ id: number }>('POST', '/orders', { deviceType, brand, model, reportedIssue, technicianId: 2, ...(index ? { customerId: (await call<{ customer: { id: number } }>('GET', `/orders/${fleet[0]}`, undefined)).customer.id } : { customer: { name: 'Contábil Horizonte', phone: '(11) 5555-0288' } }) });
+  fleet.push(id);
+  if (!index) await call('PUT', `/customers/${(await call<{ customer: { id: number } }>('GET', `/orders/${id}`, undefined)).customer.id}/billing`, { days: 15 });
+  await call('PUT', `/orders/${id}/items`, { items: [{ kind: 'service', description, quantity: 1, unitCents }] });
+  for (const action of ['send', 'approve']) await call('POST', `/orders/${id}/quote`, { action });
+  for (const status of ['repairing', 'ready', 'delivered']) await call('POST', `/orders/${id}/status`, { status });
+  spread(id, -12 + index * 2, -5 + index * 2);
+}
+const { customer: company } = await call<{ customer: { id: number } }>('GET', `/orders/${fleet[0]}`, undefined);
+await call('POST', `/companies/${company.id}/invoices`, { until: day(-3), due: day(9), totalCents: 68_000 });
+await call('POST', `/admin/cash/${local}/movements`, { kind: 'in', reason: 'Troco para o dia', amountCents: 20_000 });
 db.close();
 console.log('Demonstração pronta. Entre com demo@bancada.app e senha demo1234');

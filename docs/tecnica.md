@@ -1,6 +1,6 @@
 # Documentação técnica do Bancada
 
-Para quem vai manter, adaptar ou avaliar o código. Vale para a versão 0.7.0. O uso das telas está no [manual](manual.md).
+Para quem vai manter, adaptar ou avaliar o código. Vale para a versão 0.8.0. O uso das telas está no [manual](manual.md).
 
 - [Visão geral](#visão-geral)
 - [Organização do código](#organização-do-código)
@@ -47,6 +47,7 @@ O mesmo servidor atende a janela, os celulares e a página do cliente. Ele roda 
 | `shared/nfe.ts` | Leitura do XML da nota do fornecedor |
 | `shared/sheet.ts` | Leitura de `.xlsx` e `.csv` no navegador, sem dependências |
 | `shared/importer.ts` | Reconhece as colunas da planilha e monta as linhas de clientes e peças |
+| `shared/barcode.ts` | Código de barras Code 128 e códigos próprios da loja |
 | `shared/pix.ts` | Validação de chave Pix e geração do código BR Code |
 | `server/index.ts` | Entrada: escolhe entre servir, instalar e desinstalar |
 | `server/app.ts` | Sessão, clientes, ordens, orçamento, fotos, página do cliente e administração |
@@ -60,8 +61,12 @@ O mesmo servidor atende a janela, os celulares e a página do cliente. Ele roda 
 | `server/queue.ts` | Fila de avisos |
 | `server/goals.ts` | Metas e comparação com o mês anterior |
 | `server/commissions.ts` | Pagamento de comissões |
-| `server/imports.ts` | Importação de clientes e peças |
+| `server/imports.ts` | Importação de clientes e peças, e como desfazê-la |
 | `server/privacy.ts` | Cópia e exclusão dos dados de um cliente |
+| `server/outside.ts` | Outra oficina, aparelhos reserva e peças com defeito |
+| `server/estimates.ts` | Orçamento rápido |
+| `server/companies.ts` | Empresas e faturas |
+| `server/insights.ts` | Tempo de conserto e custo dos retornos em garantia |
 | `server/profit.ts` | Lucro por serviço, produto e marca, e peças paradas |
 | `server/stock.ts` | Movimentação de estoque usada pelas outras partes |
 | `server/customers.ts` | Escolha ou cadastro de cliente dentro de outra operação |
@@ -162,7 +167,8 @@ SQLite em modo WAL, com chaves estrangeiras ativas e `secure_delete`, que sobres
 | `customers` | Clientes |
 | `orders` | Ordens, com situação, orçamento, garantia, taxa, verificação e senha do aparelho |
 | `order_items` | Itens do orçamento, com o custo da peça no momento. `choice` agrupa alternativas, `optional` marca o que pode ser tirado e `chosen`, o que vale |
-| `order_lines` | Visão com os itens que valem (`chosen = 1`). Use-a em qualquer soma |
+| `order_lines` | Visão com os itens que valem (`chosen = 1`) e `total_cents`, já sem o desconto. Use-a em qualquer soma |
+| `order_stages` | Quando a ordem entrou em cada situação. Preenchida por gatilhos |
 | `order_events` | Histórico, público ou interno |
 | `photos`, `signatures` | Imagens JPEG e PNG, guardadas no próprio banco |
 | `payments` | Pagamentos e devoluções das ordens |
@@ -173,13 +179,20 @@ SQLite em modo WAL, com chaves estrangeiras ativas e `secure_delete`, que sobres
 | `sale_notices` | Cobranças abertas no WhatsApp, por venda |
 | `commission_payments` | Comissões pagas. `orders.commission_payment_id` aponta para cá |
 | `used_devices`, `used_costs` | Aparelhos comprados para revenda e seus gastos |
-| `suppliers` | Telefone de cada fornecedor, pelo nome |
+| `claims` | Peças com defeito e o acerto com o fornecedor |
+| `outsourced` | Envios para outra oficina. `expense_id` aponta para a despesa do pagamento |
+| `loaners`, `loans` | Aparelhos reserva e empréstimos, com a assinatura do termo |
+| `estimates` | Orçamentos rápidos |
+| `company_invoices` | Faturas de empresas. `orders.company_invoice_id` e `payments.company_invoice_id` apontam para cá |
+| `imports`, `import_rows` | Planilhas importadas e o que cada uma criou ou mudou |
+| `suppliers` | Telefone de cada fornecedor ou oficina, pelo nome |
 | `invoices` | Notas de fornecedor já importadas |
 | `bills` | Contas a pagar. `expense_id` aponta para a despesa do pagamento, e `next_id`, para a conta do mês seguinte |
 | `notices` | Conversas abertas no WhatsApp, por ordem |
 | `audit` | Registro de mudanças |
 | `services` | Serviços com preço pronto |
 | `expenses` | Despesas |
+| `cash_movements` | Sangrias (`out`) e reforços (`in`) |
 | `cash_closings` | Fechamentos de caixa, um por dia |
 
 Convenções:
@@ -224,9 +237,15 @@ Itens com o mesmo `choice` são alternativas, e exatamente uma vale. Itens com `
 |---|---|
 | Ordem cancelada | 0 |
 | Orçamento recusado | Taxa de diagnóstico da ordem |
-| Outros | Soma dos itens |
+| Outros | Soma dos itens, menos o desconto |
 
 A taxa é copiada da loja na abertura da ordem, então mudar o padrão não afeta as antigas. Enquanto o orçamento está enviado, aprovado ou recusado, ela só pode diminuir.
+
+### Desconto
+
+A ordem guarda `discount_bps` ou `discount_cents`, nunca os dois. `applyDiscount` divide o valor entre os itens escolhidos, em `order_items.discount_cents`, com `spreadCents`, que não perde centavos. Isso mantém corretos o lucro por item, a comissão e as devoluções. A divisão é refeita quando os itens ou a escolha mudam. Na venda, `sale_items.discount_cents` funciona do mesmo jeito.
+
+`discountLimit` devolve o máximo da pessoa (`users.max_discount_bps`). Na venda, o limite compara o total com o preço cadastrado, então reduzir o preço e dar desconto somam. Com o orçamento já enviado, o desconto só pode aumentar.
 
 ### Estoque
 
@@ -238,7 +257,7 @@ A taxa é copiada da loja na abertura da ordem, então mudar o padrão não afet
 
 ### Caixa e relatórios
 
-- `cashTotals` soma pagamentos e vendas e desconta despesas. O fechamento usa só a parte em dinheiro.
+- `cashTotals` soma pagamentos e vendas e desconta despesas. O fechamento usa só a parte em dinheiro, mais reforços e menos sangrias, que não entram em nenhuma outra conta.
 - `fee_cents` guarda a taxa da maquininha de cada pagamento e venda, calculada por `cardFee` no recebimento, conforme o número de parcelas. Na devolução, é negativa.
 - A soma de `sale_payments` e `sale_installments` é igual ao total da venda, menos o crédito de troca.
 - O caixa conta uma parcela no dia em que ela é recebida. O lucro conta a venda inteira no dia dela.
@@ -254,6 +273,24 @@ A taxa é copiada da loja na abertura da ordem, então mudar o padrão não afet
 ### Fila de avisos
 
 `messageQueue` monta a lista a cada consulta, com as ordens, as parcelas e os registros de `notices` e `sale_notices`. Um aviso só conta se veio depois do fato que o gerou, então um orçamento refeito volta à fila. Os prazos de repetição estão em `REPEAT`.
+
+### Fora da loja
+
+- **Outra oficina:** `outsourced.cost_cents` entra no lucro pela ordem entregue. A despesa do pagamento é do tipo `outsourcing`, que `countsAsCost` ignora para não contar duas vezes. `undo` desfaz um passo por vez: pagamento, volta e envio.
+- **Aparelho reserva:** um índice único impede dois empréstimos abertos do mesmo aparelho.
+- **Peça com defeito:** `from_stock` separa a peça que sai do estoque agora da que já tinha saído por uma ordem ou venda, cujo custo já foi contado. A troca devolve a unidade ao estoque; `recovered_cents` guarda o valor recuperado.
+
+### Faturas de empresas
+
+`customers.billing_days` liga a cobrança por fatura. Fechar inclui as ordens entregues com saldo até o dia escolhido, e `totalCents` leva o valor que estava na tela: se mudou, a rota responde 409. Um pagamento vira um registro em `payments` por ordem, da mais antiga para a mais nova, todos com o mesmo `created_at`, que identifica o pagamento no estorno. Por isso, caixa e saldos funcionam sem tratamento especial.
+
+### Tempo e garantia
+
+`timeReport` soma o tempo entre as linhas de `order_stages`. O prazo para prometer é o valor que cobre `PROMISE_SHARE` das ordens, arredondado para cima. Para ordens anteriores à versão 0.8.0, a migração recria as etapas pelo histórico. `warrantyReport` atribui o retorno ao responsável pela ordem original.
+
+### Código de barras
+
+`code128` usa o conjunto C para números e o B para o resto. `moduleDots` ajusta a largura das barras a pontos inteiros de uma impressora de 203 dpi; sem isso, a etiqueta de 40 mm não é lida. `internalCode` gera um EAN-13 com prefixo 2, reservado para uso interno.
 
 ### Metas
 
@@ -301,6 +338,8 @@ Pagar grava `commission_payment_id` em cada ordem e cria uma despesa do tipo `sa
 ### Importação de planilha
 
 O navegador lê o arquivo e envia só as linhas. Com `check: true`, a rota faz as contas e não grava. Clientes são comparados por `phoneKey`; peças, pelo código e depois pelo nome. A importação grava tudo ou nada.
+
+`import_rows` guarda o estado de cada registro logo depois da importação; de clientes, só um resumo criptográfico. Ao desfazer, o que mudou desde então ou já está em uso é mantido.
 
 ### Exclusão dos dados de um cliente
 
@@ -371,6 +410,20 @@ Todas as rotas começam com `/api` e trocam JSON, exceto o envio de fotos, que u
 | `PUT /orders/:id/unlock` | Senha do aparelho |
 | `PUT /orders/:id/fee` | Taxa de diagnóstico |
 | `PUT /orders/:id/items` | Itens do orçamento |
+| `PUT /orders/:id/discount` | Desconto, em `discountBps` ou `discountCents` |
+| `POST /orders/:id/outsourced`, `PUT /outsourced/:id` | Envia para outra oficina e corrige o envio |
+| `POST /outsourced/:id/return`, `POST /outsourced/:id/pay`, `POST /outsourced/:id/undo` | Volta, pagamento e desfazer |
+| `POST /orders/:id/loans`, `GET /loans/:id`, `PUT /loans/:id` | Empresta um reserva, lê e muda a data |
+| `POST /loans/:id/return`, `POST /loans/:id/signature`, `GET /loans/:id/signature` | Devolução e assinatura do termo |
+| `POST /loaners`, `PUT /loaners/:id` | Aparelhos reserva |
+| `GET /outside` | Tudo o que está fora da loja, com os últimos acertos |
+| `POST /claims`, `POST /claims/:id/sent`, `POST /claims/:id/resolve`, `POST /claims/:id/undo` | Peças com defeito |
+| `GET /estimates`, `POST /estimates`, `GET /estimates/:id`, `PUT /estimates/:id` | Orçamentos rápidos. `POST /orders` aceita `estimateId` |
+| `POST /estimates/:id/lost`, `POST /estimates/:id/reopen`, `POST /estimates/:id/notices` | Não quis, reabre e registra a mensagem |
+| `GET /companies`, `PUT /customers/:id/billing` | Empresas e ordens a faturar (`until`), e cobrança por fatura (`days`) |
+| `POST /companies/:id/invoices`, `GET /company-invoices/:id`, `PUT /company-invoices/:id` | Fecha, lê e muda o vencimento da fatura |
+| `POST /company-invoices/:id/payments`, `POST /company-invoices/:id/payments/void` | Recebe e estorna |
+| `POST /company-invoices/:id/void`, `POST /company-invoices/:id/notices` | Cancela e registra o envio |
 | `POST /orders/:id/quote` | `send`, `approve`, `reject`, `renew` ou `reopen`. `approve` aceita `chosen`, com os itens escolhidos |
 | `POST /orders/:id/status` | Situação. Com `waiting_part`, aceita `part` (`description`, `supplier`, `eta`) |
 | `POST /orders/:id/warranty` | Abre ordem de garantia |
@@ -383,13 +436,14 @@ Todas as rotas começam com `/api` e trocam JSON, exceto o envio de fotos, que u
 | `POST /orders/:id/payments/:payment/void` | Estorno |
 | `GET /parts`, `POST /parts`, `PUT /parts/:id` | Estoque |
 | `GET /parts/:id/movements`, `POST /parts/:id/movements` | Movimentações |
+| `POST /parts/codes` | Cria código da loja para peças sem código (`ids`) |
 | `POST /parts/entries` | Entrada de várias peças, tudo ou nada |
 | `GET /invoices/:key`, `POST /parts/invoice` | Consulta se a nota já entrou, e importa os itens. `bills` exige administrador |
 | `POST /parts/count` | Contagem de estoque, tudo ou nada |
 | `GET /balances` | Saldos em aberto |
 | `GET /services`, `POST /services`, `PUT /services/:id` | Serviços prontos |
 | `GET /sales`, `GET /sales/:day` | Busca de vendas (`q`, `offset`) e vendas de um dia |
-| `GET /sales/:id`, `POST /sales`, `POST /sales/:id/void` | Venda completa, registro (com `customer`, `warrantyDays`, `installments`, `useReserved` e `exchange`) e cancelamento |
+| `GET /sales/:id`, `POST /sales`, `POST /sales/:id/void` | Venda completa, registro (com `customer`, `discountCents`, `warrantyDays`, `installments`, `useReserved` e `exchange`) e cancelamento |
 | `POST /sales/:id/returns`, `POST /sales/:id/returns/:return/void` | Devolução e cancelamento dela |
 | `GET /installments` | Parcelas em aberto |
 | `POST /sales/:id/installments/:item/payments`, `POST /sales/:id/receipts/:receipt/void` | Recebe uma parcela e estorna |
@@ -399,7 +453,7 @@ Todas as rotas começam com `/api` e trocam JSON, exceto o envio de fotos, que u
 | `POST /used/:id/cancel` | Cancela a compra |
 | `POST /used/:id/costs`, `POST /used/:id/costs/:cost/remove` | Gastos do aparelho |
 | `GET /shopping`, `POST /shopping/ordered` | Lista de compras e marcação do que foi pedido |
-| `PUT /suppliers` | Telefone do fornecedor |
+| `GET /suppliers`, `PUT /suppliers` | Telefones dos fornecedores |
 
 ### Administrador
 
@@ -413,6 +467,7 @@ As rotas de `/admin/cash` também aceitam a permissão `cash`, exceto reabrir o 
 | `POST /admin/customers/merge` | Junta dois cadastros (`keep`, `remove`) |
 | `GET /admin/customers/:id/export`, `POST /admin/customers/:id/erase` | Cópia (`.zip`) e exclusão dos dados do cliente |
 | `POST /admin/import/customers`, `POST /admin/import/parts` | Importa linhas de uma planilha. `check` só confere |
+| `GET /admin/imports`, `POST /admin/imports/:id/undo` | Últimas importações (`kind`) e desfazer |
 | `GET /admin/commissions`, `POST /admin/commissions` | Comissões em aberto até um dia (`until`) e pagamento |
 | `GET /admin/commissions/:id`, `POST /admin/commissions/:id/void` | Demonstrativo e cancelamento |
 | `GET /admin/goals`, `PUT /admin/goals` | Resultado do mês (`month`) e metas |
@@ -426,6 +481,8 @@ As rotas de `/admin/cash` também aceitam a permissão `cash`, exceto reabrir o 
 | `GET /admin/cash/:day` | Movimento do dia |
 | `POST /admin/cash/:day/closing`, `DELETE /admin/cash/:day/closing` | Fecha e reabre o caixa |
 | `POST /admin/cash/:day/expenses`, `POST /admin/cash/:day/expenses/:id/void` | Despesas |
+| `POST /admin/cash/:day/movements`, `POST /admin/cash/:day/movements/:id/void` | Sangria e reforço (`kind`: `out` ou `in`) |
+| `GET /admin/times`, `GET /admin/warranties` | Tempo de conserto e retornos em garantia (`from`, `to`) |
 | `GET /admin/reports` | Relatório (`from`, `to`) |
 | `GET /admin/profit` | Lucro por serviço, produto e marca (`from`, `to`) |
 | `GET /admin/export` | Planilha do período (`from`, `to`) |
@@ -479,6 +536,7 @@ O banco e as cópias locais **não são criptografados**, e a segunda cópia só
 | `tests/office.test.ts` | Taxa do cartão, pagamento dividido, clientes repetidos, nota, contagem, contas, esquecidos, registro de mudanças e cores |
 | `tests/growth.test.ts` | Cliente e garantia na venda, trocas, permissões, validade, lista de compras, agenda, usados, lucro por item e cópia com senha |
 | `tests/credit.test.ts` | Opções, taxa por parcelas, venda a prazo, reserva, comissões, verificação na saída, metas, busca e fila de avisos |
+| `tests/outside.test.ts` | Desconto, sangria, outra oficina, reservas, peças com defeito, orçamento rápido, faturas, etiquetas, tempo, garantia e desfazer importação |
 | `tests/data.test.ts` | Planilhas, privacidade e migração do banco |
 | `tests/lib.test.ts` | Funções da interface |
 
@@ -515,6 +573,8 @@ Cada instalação atende uma loja. Para várias, rode uma instância por loja, c
 - Sem recuperação de senha quando o único administrador perde também o código.
 - Sem exclusão de ordens pela tela. Um cliente pode ter os dados apagados, mas a linha continua no banco.
 - A venda a prazo não calcula juros nem multa.
+- O crédito dado pelo fornecedor é só um registro: não abate a próxima nota nem entra no caixa.
+- Fatura de empresa reúne ordens, não vendas de balcão.
 - A importação não lê `.xls`, fórmulas sem valor gravado nem mais de 5.000 linhas por vez.
 - O aviso no WhatsApp é contado quando a conversa é aberta, não quando a mensagem é enviada.
 - Sem atualização automática.

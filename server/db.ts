@@ -251,6 +251,80 @@ CREATE TABLE commission_payments (
 ALTER TABLE orders ADD COLUMN commission_payment_id INTEGER REFERENCES commission_payments(id);
 CREATE INDEX orders_commission ON orders(commission_payment_id);
 ALTER TABLE customers ADD COLUMN erased_at TEXT;
+`, `
+-- Desconto da ordem: percentual ou valor fixo. O valor em reais fica dividido entre os itens, para relatórios e comissão somarem certo.
+ALTER TABLE orders ADD COLUMN discount_bps INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE orders ADD COLUMN discount_cents INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE orders ADD COLUMN discount_user_id INTEGER REFERENCES users(id);
+ALTER TABLE order_items ADD COLUMN discount_cents INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE sale_items ADD COLUMN discount_cents INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE sale_return_items ADD COLUMN discount_cents INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN max_discount_bps INTEGER NOT NULL DEFAULT 10000;
+DROP VIEW order_lines;
+CREATE VIEW order_lines AS SELECT *, quantity * unit_cents - discount_cents AS total_cents FROM order_items WHERE chosen = 1;
+-- Dinheiro que entra ou sai da gaveta sem ser venda nem despesa.
+CREATE TABLE cash_movements (
+  id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), kind TEXT NOT NULL CHECK (kind IN ('in','out')), reason TEXT NOT NULL,
+  amount_cents INTEGER NOT NULL CHECK (amount_cents > 0), day TEXT NOT NULL, created_at TEXT NOT NULL, voided_at TEXT
+);
+CREATE INDEX cash_movements_day ON cash_movements(day);
+-- Peça com defeito, até o fornecedor resolver. from_stock: saiu do estoque agora, então o custo ainda não estava em nenhuma ordem ou venda.
+CREATE TABLE claims (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL REFERENCES users(id), part_id INTEGER NOT NULL REFERENCES parts(id), supplier TEXT NOT NULL,
+  quantity INTEGER NOT NULL CHECK (quantity > 0), cost_cents INTEGER NOT NULL, from_stock INTEGER NOT NULL, order_id INTEGER REFERENCES orders(id), return_id INTEGER REFERENCES sale_returns(id),
+  reason TEXT NOT NULL, day TEXT NOT NULL, sent_day TEXT, outcome TEXT CHECK (outcome IN ('replaced','credited','refused')), recovered_cents INTEGER NOT NULL DEFAULT 0, resolved_day TEXT,
+  created_at TEXT NOT NULL, canceled_at TEXT
+);
+CREATE INDEX claims_order ON claims(order_id);
+CREATE INDEX claims_return ON claims(return_id);
+CREATE TABLE outsourced (
+  id INTEGER PRIMARY KEY, order_id INTEGER NOT NULL REFERENCES orders(id), user_id INTEGER NOT NULL REFERENCES users(id), provider TEXT NOT NULL, description TEXT NOT NULL,
+  cost_cents INTEGER NOT NULL, sent_day TEXT NOT NULL, due TEXT, returned_day TEXT, paid_day TEXT, expense_id INTEGER REFERENCES expenses(id), created_at TEXT NOT NULL, canceled_at TEXT
+);
+CREATE INDEX outsourced_order ON outsourced(order_id);
+CREATE TABLE loaners (id INTEGER PRIMARY KEY, name TEXT NOT NULL, serial TEXT NOT NULL, notes TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1);
+CREATE TABLE loans (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, loaner_id INTEGER NOT NULL REFERENCES loaners(id), order_id INTEGER NOT NULL REFERENCES orders(id), user_id INTEGER NOT NULL REFERENCES users(id),
+  day TEXT NOT NULL, due TEXT, condition TEXT NOT NULL, accessories TEXT NOT NULL, returned_day TEXT, returned_note TEXT NOT NULL DEFAULT '',
+  signed_name TEXT NOT NULL DEFAULT '', signed_at TEXT, png BLOB, created_at TEXT NOT NULL
+);
+CREATE INDEX loans_order ON loans(order_id);
+CREATE UNIQUE INDEX loans_out ON loans(loaner_id) WHERE returned_day IS NULL;
+-- Preço passado no balcão ou no WhatsApp, sem ordem.
+CREATE TABLE estimates (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL REFERENCES users(id), name TEXT NOT NULL, phone TEXT NOT NULL, device_type TEXT NOT NULL, brand TEXT NOT NULL, model TEXT NOT NULL,
+  issue TEXT NOT NULL, service TEXT NOT NULL, price_cents INTEGER NOT NULL, until TEXT, status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','converted','lost')),
+  order_id INTEGER REFERENCES orders(id), lost_reason TEXT NOT NULL DEFAULT '', notified_at TEXT, created_at TEXT NOT NULL
+);
+CREATE INDEX estimates_status ON estimates(status);
+-- Empresa com fatura: em quantos dias ela vence. Vazio nos outros clientes.
+ALTER TABLE customers ADD COLUMN billing_days INTEGER;
+CREATE TABLE company_invoices (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, customer_id INTEGER NOT NULL REFERENCES customers(id), user_id INTEGER NOT NULL REFERENCES users(id), until_day TEXT NOT NULL, due TEXT NOT NULL,
+  total_cents INTEGER NOT NULL, notified_at TEXT, created_at TEXT NOT NULL, voided_at TEXT
+);
+CREATE INDEX company_invoices_customer ON company_invoices(customer_id);
+ALTER TABLE orders ADD COLUMN company_invoice_id INTEGER REFERENCES company_invoices(id);
+CREATE INDEX orders_company_invoice ON orders(company_invoice_id);
+ALTER TABLE payments ADD COLUMN company_invoice_id INTEGER REFERENCES company_invoices(id);
+-- O que cada planilha criou ou mudou. De clientes fica só um resumo criptográfico, para não guardar os dados duas vezes.
+CREATE TABLE imports (
+  id INTEGER PRIMARY KEY, kind TEXT NOT NULL, user_id INTEGER NOT NULL REFERENCES users(id), created INTEGER NOT NULL, updated INTEGER NOT NULL, created_at TEXT NOT NULL, undone_at TEXT
+);
+CREATE TABLE import_rows (import_id INTEGER NOT NULL REFERENCES imports(id), ref_id INTEGER NOT NULL, before TEXT NOT NULL DEFAULT '', after TEXT NOT NULL);
+CREATE INDEX import_rows_import ON import_rows(import_id);
+-- Quando a ordem entrou em cada situação. O gatilho garante que nenhuma mudança fique de fora.
+CREATE TABLE order_stages (id INTEGER PRIMARY KEY, order_id INTEGER NOT NULL REFERENCES orders(id), status TEXT NOT NULL, at TEXT NOT NULL);
+CREATE INDEX order_stages_order ON order_stages(order_id);
+INSERT INTO order_stages (order_id, status, at) SELECT id, 'received', created_at FROM orders ORDER BY id;
+INSERT INTO order_stages (order_id, status, at) SELECT order_id, status, created_at FROM (
+  SELECT id, order_id, created_at, CASE WHEN message = 'Em análise' OR message = 'Orçamento em revisão' THEN 'diagnosing' WHEN message = 'Orçamento disponível para aprovação' THEN 'awaiting_approval'
+    WHEN message LIKE 'Orçamento aprovado%' THEN 'approved' WHEN message LIKE 'Orçamento recusado%' THEN 'rejected' WHEN message = 'Aguardando peça' THEN 'waiting_part' WHEN message = 'Em conserto' THEN 'repairing'
+    WHEN message = 'Pronto para retirada' THEN 'ready' WHEN message = 'Entregue' THEN 'delivered' WHEN message = 'Cancelado' THEN 'canceled' END status FROM order_events WHERE public = 1
+) WHERE status IS NOT NULL ORDER BY id;
+CREATE TRIGGER orders_first_stage AFTER INSERT ON orders BEGIN INSERT INTO order_stages (order_id, status, at) VALUES (new.id, new.status, new.created_at); END;
+CREATE TRIGGER orders_next_stage AFTER UPDATE OF status ON orders WHEN old.status <> new.status
+  BEGIN INSERT INTO order_stages (order_id, status, at) VALUES (new.id, new.status, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')); END;
 `];
 export const SCHEMA_VERSION = MIGRATIONS.length;
 

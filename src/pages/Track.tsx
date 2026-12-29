@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router';
-import { hasOptions, pickItem, type PublicOrder, STAGE_LABEL, STATUS_LABEL, type Status, totalCents } from '../../shared/domain.ts';
+import { hasOptions, orderTotal, pickItem, type PublicOrder, STAGE_LABEL, STATUS_LABEL, type Status } from '../../shared/domain.ts';
 import { api, feeText, formatDate, formatDateTime, formValues, money, osNumber, today, useAction, useGet, whatsappUrl } from '../lib.ts';
 import { applyTheme } from '../theme.ts';
 import { Alert, Field, Loading, Steps, Tag } from '../ui.tsx';
@@ -29,7 +29,7 @@ export function Track() {
   // Se a loja refez o orçamento, a escolha antiga não vale.
   const items = choice?.version === o.quoteVersion ? choice.items : o.items;
   const choosing = answering && hasOptions(o.items);
-  const total = totalCents(items);
+  const total = orderTotal({ ...o, items });
   return (
     <div className="track">
       <header><strong>{o.shop.name}</strong><Tag id={o.id} /></header>
@@ -41,7 +41,7 @@ export function Track() {
           <section className="card stack">
             <h2>Orçamento</h2>
             {o.diagnosis && <p>{o.diagnosis}</p>}
-            {choosing ? <ChooseItems items={items} onPick={(id) => setChoice({ version: o.quoteVersion, items: pickItem(items, id) })} /> : <ItemList order={o} />}
+            {choosing ? <ChooseItems items={items} discount={o} onPick={(id) => setChoice({ version: o.quoteVersion, items: pickItem(items, id) })} /> : <ItemList order={o} />}
             {feeText(o) && <p className={o.quoteStatus === 'rejected' ? undefined : 'note'}>{feeText(o)}</p>}
             {o.paidCents > 0 && <p>Pago: {money(o.paidCents)}{(answering ? total : o.dueCents) > o.paidCents && `. Falta: ${money((answering ? total : o.dueCents) - o.paidCents)}`}</p>}
             {o.quoteStatus === 'sent' && o.quoteUntil && o.quoteUntil >= today() && <p className="muted">Vale até {formatDate(o.quoteUntil)}.</p>}

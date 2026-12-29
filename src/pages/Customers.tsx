@@ -32,7 +32,7 @@ export function CustomerDetail() {
   const { id } = useParams();
   const { data, error, loading, reload } = useGet<{ customer: Customer; orders: OrderSummary[]; sales: Sale[] }>(`/customers/${id}`);
   const action = useAction();
-  const { user } = useSession();
+  const { user, can } = useSession();
   if (!data || loading) return <Loading error={error} retry={reload} />;
   const c = data.customer;
   return (
@@ -53,10 +53,30 @@ export function CustomerDetail() {
         <Alert error={action.error} />
         <div><button className="btn primary" disabled={action.busy}>Salvar</button></div>
       </form>}
+      {!c.erasedAt && can('credit') && <Billing customer={c} onSaved={reload} />}
       <h2>Ordens deste cliente</h2>
       {data.orders.length ? <OrderTable orders={data.orders} /> : <p className="muted">Nenhuma ordem ainda.</p>}
       {data.sales.length > 0 && <><h2>Compras no balcão</h2><SaleRows sales={data.sales} /></>}
       {user.role === 'admin' && !c.erasedAt && <Privacy customer={c} onErased={reload} />}
     </>
+  );
+}
+
+/** Empresa que manda vários aparelhos e paga tudo junto. */
+function Billing({ customer, onSaved }: { customer: Customer; onSaved: () => Promise<void> }) {
+  const { busy, error, run } = useAction();
+  const [on, setOn] = useState(customer.billingDays != null);
+  return (
+    <form className="card stack" onSubmit={(e) => {
+      e.preventDefault();
+      const { days } = formValues(e.currentTarget);
+      void run(async () => { await api('PUT', `/customers/${customer.id}/billing`, { days: on ? Number(days) : null }); await onSaved(); }, 'Forma de cobrança salva');
+    }}>
+      <h2>Cobrança por fatura</h2>
+      <label className="check"><input type="checkbox" checked={on} onChange={(e) => setOn(e.target.checked)} />Juntar as ordens deste cliente em uma fatura</label>
+      {on && <div className="half"><Field label="Dias para o vencimento" name="days" type="number" min={0} max={90} required defaultValue={customer.billingDays ?? 15} hint="Contados do dia em que a fatura é fechada" error={error} /></div>}
+      <Alert error={error} />
+      <div className="actions"><button className="btn" disabled={busy || (!on && customer.billingDays == null)}>Salvar cobrança</button>{customer.billingDays != null && <Link className="btn quiet" to="/empresas">Ver em Empresas</Link>}</div>
+    </form>
   );
 }

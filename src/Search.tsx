@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router';
 import { HIT_KINDS, HIT_LABEL, type HitKind, type SearchHit } from '../shared/domain.ts';
 import { api } from './lib.ts';
 
-const PATH: Record<HitKind, (id: number) => string> = { order: (id) => `/ordens/${id}`, customer: (id) => `/clientes/${id}`, sale: (id) => `/vendas/${id}`, part: (id) => `/estoque?peca=${id}`, used: (id) => `/usados/${id}` };
+const PATH: Record<HitKind, (id: number) => string> = { order: (id) => `/ordens/${id}`, customer: (id) => `/clientes/${id}`, estimate: (id) => `/orcamentos?id=${id}`, sale: (id) => `/vendas/${id}`, part: (id) => `/estoque?peca=${id}`, used: (id) => `/usados/${id}` };
 
 /** Um campo para achar qualquer coisa. Abre pelo botão ou com Ctrl+K. */
 export function GlobalSearch() {

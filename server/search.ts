@@ -32,8 +32,11 @@ export function search(db: DatabaseSync, term: string): SearchHit[] {
       .map((o): SearchHit => ({ kind: 'order', id: o.id, title: `${number(o.id)}, ${o.device || o.type}`, detail: [o.customer, STATUS_LABEL[o.status], o.serial && `série ${o.serial}`].filter(Boolean).join(', ') })),
     ...find<{ id: number; name: string; phone: string }>(`SELECT c.id, c.name, c.phone FROM customers c WHERE c.erased_at IS NULL AND (${has('c.name', 'c.email')} OR ${phone} OR (:longPhone AND ${digitsOf('c.document')} LIKE :phone))
       ORDER BY c.name COLLATE NOCASE LIMIT ${EACH}`).map((c): SearchHit => ({ kind: 'customer', id: c.id, title: c.name, detail: c.phone })),
+    ...find<{ id: number; name: string; device: string; service: string; price: number; status: string }>(`SELECT c.id, c.name, trim(c.brand || ' ' || c.model) device, c.service, c.price_cents price, c.status FROM estimates c
+      WHERE c.status <> 'converted' AND (${has('c.name', "c.brand || ' ' || c.model")} OR ${phone}) ORDER BY c.status = 'lost', c.id DESC LIMIT ${EACH}`)
+      .map((e): SearchHit => ({ kind: 'estimate', id: e.id, title: `${e.name}, ${money(e.price)}`, detail: [e.device, e.service, e.status === 'lost' && 'não quis'].filter(Boolean).join(', ') })),
     ...find<{ id: number; items: string; customer: string | null; total: number; voided: number }>(`SELECT s.id, (SELECT group_concat(description, ', ') FROM sale_items WHERE sale_id = s.id) items, c.name customer,
-      (SELECT SUM(quantity * unit_cents) FROM sale_items WHERE sale_id = s.id) total, s.voided_at IS NOT NULL voided FROM sales s LEFT JOIN customers c ON c.id = s.customer_id
+      (SELECT SUM(quantity * unit_cents - discount_cents) FROM sale_items WHERE sale_id = s.id) total, s.voided_at IS NOT NULL voided FROM sales s LEFT JOIN customers c ON c.id = s.customer_id
       WHERE s.id = :id OR ${has('c.name')} OR ${phone} OR EXISTS (SELECT 1 FROM sale_items WHERE sale_id = s.id AND (${has('description')})) ORDER BY s.id = :id DESC, s.id DESC LIMIT ${EACH}`)
       .map((s): SearchHit => ({ kind: 'sale', id: s.id, title: `Venda ${number(s.id)}, ${money(s.total)}`, detail: [s.customer, s.items, s.voided && 'cancelada'].filter(Boolean).join(', ') })),
     ...find<{ id: number; name: string; sku: string; quantity: number; price: number }>(`SELECT id, name, sku, quantity, price_cents price FROM parts WHERE active = 1 AND (${has('name', 'sku')}) ORDER BY name COLLATE NOCASE LIMIT ${EACH}`)

@@ -1,4 +1,4 @@
-import { Boxes, ClipboardCheck, FileSpreadsheet, FileUp, Plus, ScanBarcode, Search, Trash2 } from 'lucide-react';
+import { Boxes, ClipboardCheck, FileSpreadsheet, FileUp, Plus, ScanBarcode, Search, Tags, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { money, type Part, type StockMovement } from '../../shared/domain.ts';
@@ -29,7 +29,7 @@ export function Stock() {
   const shown = data?.filter((p) => (!onlyLow || isLow(p)) && `${p.name} ${p.sku}`.toLowerCase().includes(term.trim().toLowerCase()));
   return (
     <>
-      <PageHead title="Peças e produtos">{open !== 'new' && open !== 'entry' && can('stock') && <>{user.role === 'admin' && <Link className="btn" to="/estoque/importar"><FileSpreadsheet aria-hidden />Importar planilha</Link>}<Link className="btn" to="/estoque/contagem"><ClipboardCheck aria-hidden />Contar</Link>{can('prices') && <Link className="btn" to="/estoque/nota"><FileUp aria-hidden />Importar nota</Link>}<button className="btn" onClick={() => setOpen('entry')}><ScanBarcode aria-hidden />Dar entrada</button><button className="btn primary" onClick={() => { setNewCode(''); setOpen('new'); }}><Plus aria-hidden />Cadastrar peça</button></>}</PageHead>
+      <PageHead title="Peças e produtos">{open !== 'new' && open !== 'entry' && can('stock') && <>{user.role === 'admin' && <Link className="btn" to="/estoque/importar"><FileSpreadsheet aria-hidden />Importar planilha</Link>}<Link className="btn" to="/estoque/etiquetas"><Tags aria-hidden />Etiquetas</Link><Link className="btn" to="/estoque/contagem"><ClipboardCheck aria-hidden />Contar</Link>{can('prices') && <Link className="btn" to="/estoque/nota"><FileUp aria-hidden />Importar nota</Link>}<button className="btn" onClick={() => setOpen('entry')}><ScanBarcode aria-hidden />Dar entrada</button><button className="btn primary" onClick={() => { setNewCode(''); setOpen('new'); }}><Plus aria-hidden />Cadastrar peça</button></>}</PageHead>
       {open === 'entry' && <Entry parts={data} onClose={() => setOpen(null)} onSaved={reload} onUnknown={(code) => { setNewCode(code); setOpen('new'); }} />}
       {open === 'new' && <PartForm code={newCode} onClose={() => setOpen(null)} onSaved={async () => { await reload(); setOpen(null); }} />}
       <div className="search"><Search aria-hidden /><input type="search" aria-label="Buscar peças" placeholder="Nome ou código" value={term} onChange={(e) => setTerm(e.target.value)}
