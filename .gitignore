@@ -4,3 +4,11 @@ data/
 .env*
 *.log
 release/
+# Dados da loja nunca entram no repositório
+*.db
+*.db-wal
+*.db-shm
+*.db.*
+*.bak
+*.xlsx
+backups/
