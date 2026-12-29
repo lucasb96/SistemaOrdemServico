@@ -1,9 +1,10 @@
+import { Download } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useState } from 'react';
 import { Link } from 'react-router';
-import { type CashDay, cashTotals, countsAsCost, EXPENSE_KINDS, EXPENSE_LABEL, type Method, METHOD_LABEL, METHODS, money, type Report } from '../../shared/domain.ts';
+import { type CashDay, cashTotals, countsAsCost, EXPENSE_KINDS, EXPENSE_LABEL, type Method, METHOD_LABEL, METHODS, money, type Report, reportTotals } from '../../shared/domain.ts';
 import { useSession } from '../App.tsx';
-import { api, formatDate, formatDateTime, formValues, osNumber, readMoney, today, useAction, useGet } from '../lib.ts';
+import { api, downloadSheet, formatDate, formatDateTime, formValues, osNumber, readMoney, today, useAction, useGet } from '../lib.ts';
 import { Alert, Field, Loading } from '../ui.tsx';
 
 function AdminOnly({ children }: { children: ReactNode }) {
@@ -12,13 +13,19 @@ function AdminOnly({ children }: { children: ReactNode }) {
 export const Cash = () => <AdminOnly><CashPage /></AdminOnly>;
 export const Reports = () => <AdminOnly><ReportsPage /></AdminOnly>;
 
+function Export({ from, to }: { from: string; to: string }) {
+  const { busy, error, run } = useAction();
+  const [done, setDone] = useState(false);
+  return <><button className="btn end" disabled={busy} onClick={() => { setDone(false); void run(async () => { await downloadSheet(from, to); setDone(true); }); }}><Download aria-hidden />Exportar para Excel</button><span className="muted end" role="status">{done && 'Salva na pasta Downloads'}</span><Alert error={error} /></>;
+}
+
 function CashPage() {
   const [day, setDay] = useState(today);
   const { data, error, reload, setData } = useGet<CashDay>(`/admin/cash/${day}`);
   const sum = (method?: Method) => cashTotals(data!, method);
   return (
     <>
-      <div className="page-head"><h1>Caixa</h1><div className="field"><label htmlFor="day">Dia</label><input id="day" type="date" max={today()} value={day} onChange={(e) => e.target.value && setDay(e.target.value)} /></div></div>
+      <div className="page-head"><h1>Caixa</h1><div className="actions"><div className="field"><label htmlFor="day">Dia</label><input id="day" type="date" max={today()} value={day} onChange={(e) => e.target.value && setDay(e.target.value)} /></div><Export from={day} to={day} /></div></div>
       {!data || data.day !== day ? <Loading error={error} retry={reload} /> : <div className="columns">
         <div className="stack"><section className="card stack"><h2>Recebido em {formatDate(day)}</h2>
           {data.payments.length + data.sales.length ? <table className="lines"><tbody>{data.payments.map((p) => (
@@ -112,30 +119,26 @@ const minus = (cents: number) => money(cents ? -cents : 0);
 function ReportsPage() {
   const [range, setRange] = useState({ from: `${today().slice(0, 8)}01`, to: today() });
   const { data: r, error, loading, reload } = useGet<Report>(`/admin/reports?from=${range.from}&to=${range.to}`);
-  const expense = (k: string) => r?.expenses.find((x) => x.kind === k)?.cents ?? 0;
-  const operating = EXPENSE_KINDS.filter(countsAsCost).reduce((n, k) => n + expense(k), 0);
-  const spent = EXPENSE_KINDS.reduce((n, k) => n + expense(k), 0);
-  const received = r?.received.reduce((n, x) => n + x.cents, 0) ?? 0;
-  const profit = r ? r.billedCents + r.feesCents + r.salesCents - r.partsCostCents - r.salesCostCents - operating : 0;
   const decided = r ? r.approved + r.rejected : 0;
+  const totals = r && reportTotals(r);
   const Row = ({ label, children }: { label: string; children: ReactNode }) => <tr><td>{label}</td><td className="num">{children}</td></tr>;
   return (
     <>
       <div className="page-head"><h1>Relatórios</h1><div className="actions">{(['from', 'to'] as const).map((k) => (
         <div className="field" key={k}><label htmlFor={k}>{k === 'from' ? 'De' : 'Até'}</label><input id={k} type="date" value={range[k]} onChange={(e) => e.target.value && setRange({ ...range, [k]: e.target.value })} /></div>
-      ))}</div></div>
-      {!r ? <Loading error={error} retry={reload} /> : <div className="reports" aria-busy={loading}>
+      ))}<Export {...range} /></div></div>
+      {!r || !totals ? <Loading error={error} retry={reload} /> : <div className="reports" aria-busy={loading}>
         <section className="card stack"><h2>Lucro do período</h2>
           <table className="lines"><tbody><Row label="Ordens entregues e taxas de diagnóstico">{money(r.billedCents + r.feesCents)}</Row><Row label="Vendas de balcão">{money(r.salesCents)}</Row>
-            <Row label="Custo das peças usadas e vendidas">{minus(r.partsCostCents + r.salesCostCents)}</Row>{EXPENSE_KINDS.filter(countsAsCost).map((k) => <Row key={k} label={EXPENSE_LABEL[k]}>{minus(expense(k))}</Row>)}</tbody>
-            <tfoot><Row label={profit < 0 ? 'Prejuízo' : 'Lucro'}>{money(Math.abs(profit))}</Row></tfoot></table>
+            <Row label="Custo das peças usadas e vendidas">{minus(r.partsCostCents + r.salesCostCents)}</Row>{EXPENSE_KINDS.filter(countsAsCost).map((k) => <Row key={k} label={EXPENSE_LABEL[k]}>{minus(totals.expense(k))}</Row>)}</tbody>
+            <tfoot><Row label={totals.profit < 0 ? 'Prejuízo' : 'Lucro'}>{money(Math.abs(totals.profit))}</Row></tfoot></table>
           <p className="muted">Compra de peças e retirada do dono não entram aqui: a peça conta pelo custo quando é usada ou vendida, e a retirada é uso do lucro.</p></section>
         <section className="card stack"><h2>Dinheiro que entrou e saiu</h2>
-          <table className="lines"><tbody><Row label="Recebido">{money(received)}</Row>{EXPENSE_KINDS.map((k) => <Row key={k} label={EXPENSE_LABEL[k]}>{minus(expense(k))}</Row>)}</tbody>
-            <tfoot><Row label="Saldo">{money(received - spent)}</Row></tfoot></table></section>
+          <table className="lines"><tbody><Row label="Recebido">{money(totals.received)}</Row>{EXPENSE_KINDS.map((k) => <Row key={k} label={EXPENSE_LABEL[k]}>{minus(totals.expense(k))}</Row>)}</tbody>
+            <tfoot><Row label="Saldo">{money(totals.balance)}</Row></tfoot></table></section>
         <section className="card stack"><h2>Recebido por forma</h2>
           <table className="lines"><tbody>{METHODS.map((m) => <Row key={m} label={METHOD_LABEL[m]}>{money(r.received.find((x) => x.method === m)?.cents ?? 0)}</Row>)}</tbody>
-            <tfoot><Row label="Total">{money(received)}</Row></tfoot></table></section>
+            <tfoot><Row label="Total">{money(totals.received)}</Row></tfoot></table></section>
         <section className="card stack"><h2>Ordens entregues</h2>
           <table className="lines"><tbody><Row label="Quantidade">{r.delivered}</Row><Row label="Valor dos serviços e peças">{money(r.billedCents)}</Row><Row label="Taxas de diagnóstico de recusados">{money(r.feesCents)}</Row><Row label="Custo das peças do estoque">{money(r.partsCostCents)}</Row></tbody>
             <tfoot><Row label="Sobra antes de outras despesas">{money(r.billedCents + r.feesCents - r.partsCostCents)}</Row></tfoot></table></section>
@@ -143,7 +146,8 @@ function ReportsPage() {
           <table className="lines"><tbody><Row label="Vendas de balcão">{r.sales}</Row><Row label="Ordens abertas">{r.opened}</Row><Row label="Tempo médio até a entrega">{r.averageDays === null ? 'Sem entregas' : `${r.averageDays.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} dias`}</Row>
             <Row label="Orçamentos aprovados">{r.approved}</Row><Row label="Orçamentos recusados">{r.rejected}{decided > 0 && ` (${Math.round((r.rejected / decided) * 100)}%)`}</Row><Row label="Garantias acionadas">{r.warranties}</Row></tbody></table></section>
         <section className="card stack"><h2>Entregas por técnico</h2>
-          {r.technicians.length ? <table className="lines"><tbody>{r.technicians.map((t, i) => <tr key={i}><td>{t.name}<small>{t.delivered} {t.delivered === 1 ? 'ordem' : 'ordens'}</small></td><td className="num">{money(t.billedCents)}</td></tr>)}</tbody></table> : <p className="muted">Nenhuma entrega no período.</p>}</section>
+          {r.technicians.length ? <table className="lines"><tbody>{r.technicians.map((t, i) => <tr key={i}><td>{t.name}<small>{t.delivered} {t.delivered === 1 ? 'ordem' : 'ordens'}{t.commissionCents > 0 && `, comissão de ${money(t.commissionCents)}`}</small></td><td className="num">{money(t.billedCents)}</td></tr>)}</tbody></table> : <p className="muted">Nenhuma entrega no período.</p>}
+          {r.technicians.some((t) => t.commissionCents > 0) && <p className="muted">A comissão só sai do lucro quando você a paga: registre no Caixa como {EXPENSE_LABEL.salaries}.</p>}</section>
       </div>}
     </>
   );

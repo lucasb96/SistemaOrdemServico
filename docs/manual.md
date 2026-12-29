@@ -1,18 +1,20 @@
 # Manual do Bancada
 
-Para quem trabalha na loja: atendimento, técnicos e administração. Vale para a versão 0.3.0. As imagens usam dados fictícios.
+Para quem trabalha na loja: atendimento, técnicos e administração. Vale para a versão 0.4.0. As imagens usam dados fictícios.
 
 - [Primeiros passos](#primeiros-passos)
 - [Quem pode fazer o quê](#quem-pode-fazer-o-quê)
 - [Do recebimento à entrega](#do-recebimento-à-entrega)
 - [O que o cliente vê](#o-que-o-cliente-vê)
 - [Painel do dia](#painel-do-dia)
+- [A receber](#a-receber)
 - [Venda de balcão](#venda-de-balcão)
 - [Estoque](#estoque)
 - [Serviços prontos](#serviços-prontos)
 - [Caixa e despesas](#caixa-e-despesas)
 - [Relatórios](#relatórios)
-- [Funcionários](#funcionários)
+- [Funcionários e comissão](#funcionários-e-comissão)
+- [Mensagens do WhatsApp](#mensagens-do-whatsapp)
 - [Celulares e etiquetas](#celulares-e-etiquetas)
 - [Backup e restauração](#backup-e-restauração)
 - [Problemas comuns](#problemas-comuns)
@@ -25,7 +27,13 @@ Para quem trabalha na loja: atendimento, técnicos e administração. Vale para 
 2. O Bancada abre sozinho e cria atalhos na área de trabalho e no menu Iniciar.
 3. Crie a conta de administrador. A primeira conta criada tem acesso total.
 
-Guarde bem a senha do administrador. Outro administrador pode redefini-la, mas se só houver um e ele a esquecer, não há recuperação pela tela. Por isso, vale cadastrar um segundo administrador de confiança.
+### Guardar o código de recuperação
+
+Em **Ajustes > Código de recuperação**, digite sua senha, clique em **Gerar código** e imprima. O código aparece uma vez só.
+
+Se esquecer a senha, clique em **Esqueci a senha** na tela de entrada e informe e-mail, código e senha nova. O código vale uma vez, então gere outro depois de usar. Quem tiver o papel consegue entrar como administrador: guarde-o fora do balcão.
+
+Cada administrador tem o próprio código. Técnicos que esquecem a senha pedem uma nova a um administrador.
 
 ### Preencher os Ajustes
 
@@ -37,6 +45,7 @@ Antes de receber o primeiro aparelho, abra **Ajustes** e preencha:
 | Garantia em dias | Calculada a partir da entrega. Use 0 para não dar garantia |
 | Taxa de diagnóstico | Valor sugerido em cada nova ordem. Use 0,00 para não cobrar |
 | Chave Pix e cidade | Geram o QR Code de pagamento. A cidade é exigida pelo padrão do Pix |
+| Comissão calculada sobre | O total da ordem ou só a mão de obra. Veja [Funcionários e comissão](#funcionários-e-comissão) |
 | Condições impressas na ordem | Texto que o cliente lê e assina |
 | Endereço do sistema na internet | Só depois de hospedar o sistema. Deixe vazio por enquanto |
 
@@ -53,13 +62,13 @@ Ao fechar, o Bancada faz um último backup e desliga. Os celulares da loja perde
 | Área | Técnico | Administrador |
 |---|:---:|:---:|
 | Painel, ordens, clientes e vendas | Sim | Sim |
-| Estoque e serviços prontos | Sim | Sim |
+| A receber, estoque e serviços prontos | Sim | Sim |
 | Receber, devolver e estornar pagamentos | Sim | Sim |
 | Trocar a própria senha | Sim | Sim |
 | Excluir foto de ordem encerrada | Não | Sim |
-| Caixa, despesas e relatórios | Não | Sim |
+| Caixa, despesas, relatórios e planilha | Não | Sim |
 | Funcionários | Não | Sim |
-| Dados da loja, acesso pela rede e backup | Não | Sim |
+| Dados da loja, mensagens, acesso pela rede e backup | Não | Sim |
 
 ## Do recebimento à entrega
 
@@ -117,10 +126,13 @@ Mude a situação para **Em conserto**. Nesse momento, as peças do orçamento s
 | Em análise | O técnico está procurando o defeito |
 | Aguardando aprovação | Automática, ao liberar o orçamento |
 | Orçamento aprovado ou recusado | Automática, com a resposta do cliente |
+| Aguardando peça | O conserto depende de uma peça que ainda vai chegar |
 | Em conserto | O conserto começou |
 | Pronto para retirada | O cliente já pode buscar |
 | Entregue | O cliente levou o aparelho |
 | Cancelado | O serviço não vai acontecer, e nada é cobrado |
+
+**Esperando uma peça?** Clique em **Aguardando peça** e informe a peça, o fornecedor e a previsão de chegada. A ordem sai das atrasadas e vai para um grupo próprio no Painel, com o motivo da espera. O cliente vê que a ordem aguarda uma peça, mas não o nome dela, o fornecedor nem a data.
 
 ### 6. Receber o pagamento
 
@@ -135,7 +147,8 @@ Para Pix, abra **Mostrar Pix para o cliente pagar aqui**. O QR Code já vem com 
 
 1. Mude para **Pronto para retirada** e use **Avisar no WhatsApp**. A mensagem vem escrita, e você confere e envia.
 2. Na retirada, colha a assinatura de **Retirada**.
-3. Mude para **Entregue**. Se faltar receber algo, o sistema pergunta antes.
+3. Mude para **Entregue**. Se faltar receber algo, o sistema pergunta antes, e a ordem passa a aparecer em [A receber](#a-receber).
+4. Alguns dias depois, use **Pedir avaliação** na ordem para o contato de pós-venda.
 
 A garantia começa na entrega. Se o aparelho voltar dentro do prazo, abra a ordem original e use **Acionar garantia**. O sistema cria uma nova ordem ligada à primeira.
 
@@ -165,9 +178,19 @@ O link **não** mostra a senha do aparelho, o número de série, o telefone, o s
 - **Para entregar hoje:** a previsão é para hoje.
 - **Orçamentos sem resposta:** enviados há 2 dias ou mais.
 - **Prontas para retirada:** as mais antigas primeiro.
+- **Aguardando peça:** com a peça, o fornecedor e a previsão de chegada. A data fica em vermelho quando já passou.
+- **A receber:** total que os clientes devem por aparelhos já entregues.
 - **Peças para repor:** chegaram à quantidade de aviso.
 
 O botão **Avisar** abre o WhatsApp do cliente com a mensagem pronta.
+
+## A receber
+
+![A receber](imagens/receber.png)
+
+Lista os aparelhos já entregues com saldo em aberto, dos mais antigos para os mais novos. **Cobrar** abre o WhatsApp com o valor na mensagem. Para registrar o pagamento, abra a ordem.
+
+Se um cliente pagou mais do que devia, como o sinal de uma ordem cancelada, ele aparece em **A devolver aos clientes**.
 
 ## Venda de balcão
 
@@ -175,7 +198,7 @@ O botão **Avisar** abre o WhatsApp do cliente com a mensagem pronta.
 
 Para vender capinha, película ou carregador sem abrir ordem:
 
-1. Escolha um **Produto do estoque** ou adicione um **Item avulso**.
+1. Passe o leitor no código de barras, escolha um **Produto do estoque** ou adicione um **Item avulso**.
 2. Ajuste a quantidade e o preço. Para dar desconto, mude o preço.
 3. Escolha a forma de pagamento. No Pix, o QR Code aparece na hora.
 4. Clique em **Registrar venda**. O estoque baixa e o valor entra no caixa.
@@ -192,7 +215,20 @@ Cadastre tanto as peças de conserto quanto os produtos do balcão. Em **Abrir**
 - **Custo** é usado no lucro. Mudar o custo não altera ordens e vendas já registradas.
 - **Tirar de uso** esconde o item das listas de escolha sem apagar o histórico.
 
-Ao comprar peças, dê a entrada aqui e registre o gasto no Caixa como **Compra de peças**.
+### Leitor de código de barras
+
+Serve qualquer leitor USB que funcione como teclado e tecle Enter no fim, que é o ajuste comum de fábrica. Sem leitor, digite o código e tecle Enter.
+
+Para preparar, abra cada peça, clique em **Código** e passe o leitor. Duas peças em uso não podem ter o mesmo código.
+
+Quando chegar uma compra:
+
+![Entrada de peças](imagens/entrada.png)
+
+1. Clique em **Dar entrada** e leia as peças. Cada leitura soma uma unidade, e a quantidade também pode ser digitada.
+2. Se um código não existir, o sistema oferece cadastrar a peça com ele.
+3. Confira e clique em **Registrar entrada**.
+4. Registre o gasto no Caixa como **Compra de peças**.
 
 ## Serviços prontos
 
@@ -214,6 +250,12 @@ Para **fechar o caixa** no fim do dia:
 2. O sistema compara com o esperado e mostra se sobrou ou faltou.
 3. Depois de fechado, o dia não aceita novos pagamentos, vendas ou despesas. **Reabrir caixa** desfaz o fechamento e apaga a contagem.
 
+### Planilha para o contador
+
+**Exportar para Excel**, no Caixa, baixa a planilha daquele dia. Nos Relatórios, a do período escolhido. O arquivo vai para a pasta Downloads do Windows. Ela tem cinco abas: resumo, caixa, vendas, ordens entregues e fechamentos. Lançamentos estornados e cancelados ficam de fora, para as somas baterem.
+
+A planilha traz nome e CPF ou CNPJ dos clientes. Envie só a quem precisa.
+
 ## Relatórios
 
 ![Relatórios](imagens/relatorios.png)
@@ -227,13 +269,34 @@ Só para administradores. Escolha o período no alto da tela.
 
 Os dois números são diferentes de propósito. No lucro, a compra de peças não entra, porque a peça conta pelo custo quando é usada ou vendida. A retirada do dono também não, porque é uso do lucro. Já um sinal recebido hoje aparece no dinheiro que entrou, mas só vira lucro quando a ordem é entregue.
 
-O relatório também mostra recebimentos por forma, orçamentos aprovados e recusados, tempo médio até a entrega, garantias acionadas e entregas por técnico.
+O relatório também mostra recebimentos por forma, orçamentos aprovados e recusados, tempo médio até a entrega, garantias acionadas e, por técnico, as entregas e a comissão.
 
-## Funcionários
+## Funcionários e comissão
 
 ![Funcionários](imagens/funcionarios.png)
 
 Só para administradores. Cadastre cada pessoa com o próprio e-mail, para o histórico mostrar quem fez o quê. **Tirar acesso** encerra as sessões da pessoa na hora e mantém o histórico dela.
+
+**Comissão em %** é calculada sobre as ordens entregues em que a pessoa é a responsável. Em **Ajustes**, escolha se a base é o total da ordem ou só a mão de obra.
+
+- O valor é gravado na entrega. Mudar o percentual ou a base só vale para as próximas.
+- Ela conta na entrega, mesmo que o cliente ainda não tenha pago.
+- Orçamento recusado não gera comissão, nem sobre a taxa de diagnóstico.
+- O total por técnico está em **Relatórios**. Ao pagar, registre no Caixa como **Salários e comissões**. Só então ela sai do lucro.
+
+## Mensagens do WhatsApp
+
+Em **Ajustes > Mensagens do WhatsApp**, mude os textos do jeito da sua loja. As palavras entre chaves são trocadas pelos dados da ordem:
+
+| Palavra | Vira |
+|---|---|
+| `{cliente}` | Primeiro nome do cliente |
+| `{loja}` | Nome da loja |
+| `{ordem}` | Número da ordem |
+| `{aparelho}` | Marca e modelo |
+| `{valor}` | Valor em aberto. Só no texto de cobrança |
+
+Em **Link para avaliar a loja**, cole o endereço de avaliação do Google, que vai no fim da mensagem de pós-venda. Para desfazer uma mudança, use **Voltar ao texto original**.
 
 ## Celulares e etiquetas
 
@@ -271,6 +334,8 @@ A senha de um aparelho já entregue pode continuar nas cópias antigas até elas
 | O Pix não aparece | Falta a chave em Ajustes, a ordem não tem saldo ou, no link do cliente, o orçamento ainda não foi respondido |
 | "Estoque insuficiente" | Dê entrada da peça em Estoque ou retire-a do orçamento |
 | Não consigo registrar pagamento | O caixa de hoje foi fechado, o valor passa do saldo ou o orçamento ainda não foi salvo |
+| Esqueci a senha | Administrador: use o [código de recuperação](#guardar-o-código-de-recuperação). Técnico: peça uma senha nova a um administrador |
+| O leitor não faz nada | Clique no campo **Código de barras** antes de ler. Se o código aparecer mas nada acontecer, configure o leitor para teclar Enter no fim |
 | "Muitas tentativas" ao entrar | Aguarde 15 minutos |
 | Não consigo fazer a segunda cópia | Conecte o pendrive ou confira se a pasta ainda existe |
 

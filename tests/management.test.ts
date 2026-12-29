@@ -126,7 +126,7 @@ test('relatório soma entregas, recebimentos e custo das peças do período', as
   const { data } = await report(today, today);
   assert.deepEqual([data.delivered, data.billedCents, data.partsCostCents, data.approved, data.rejected, data.opened], [1, 10000, 6000, 1, 0, 1]);
   assert.deepEqual(data.received, [{ method: 'cash', cents: 9000 }]);
-  assert.deepEqual(data.technicians, [{ name: 'Ana', delivered: 1, billedCents: 10000 }]);
+  assert.deepEqual(data.technicians, [{ name: 'Ana', delivered: 1, billedCents: 10000, commissionCents: 0 }]);
   assert.equal((await report('2020-01-01', '2020-01-31')).data.delivered, 0);
   assert.equal((await report(today, '2020-01-01')).status, 400);
 });

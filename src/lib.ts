@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { fillMessage, type MessageKind } from '../shared/messages.ts';
 import { money, type PhotoStage, type QuoteStatus, type Shop, type Status } from '../shared/domain.ts';
 
 export class ApiError extends Error {
@@ -115,12 +116,37 @@ export function readMoney(values: Record<string, string>, name: string): number 
   return cents;
 }
 
+/** Percentual digitado, como "12,5", em centésimos: 1250. */
+export function readPercent(values: Record<string, string>, name: string): number {
+  const value = parseMoney((values[name] ?? '').replace('%', '') || '0');
+  if (value === null || value > 10_000) throw new ApiError(0, 'Confira o percentual informado.', { [name]: 'Use um percentual de 0 a 100, como 12,5.' });
+  return value;
+}
+export const percentToInput = (bps: number) => (bps / 100).toLocaleString('pt-BR', { maximumFractionDigits: 2 });
+
+/** Baixa a planilha do período. Passa pelo fetch para mostrar o erro na tela, em vez de abrir uma página em branco. */
+export async function downloadSheet(from: string, to: string) {
+  const res = await fetch(`/api/admin/export?from=${from}&to=${to}`).catch(() => { throw new ApiError(0, 'Sem conexão com o servidor. Verifique a rede e tente de novo.'); });
+  if (!res.ok) throw new ApiError(res.status, (await res.json().catch(() => ({}))).error ?? 'Não foi possível gerar a planilha.');
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(await res.blob());
+  link.download = /filename="([^"]+)"/.exec(res.headers.get('content-disposition') ?? '')?.[1] ?? 'bancada.xlsx';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+}
+
 export const osNumber = (id: number) => String(id).padStart(4, '0');
 export const deviceName = (o: { deviceType: string; brand: string; model: string }) => [o.brand, o.model].filter(Boolean).join(' ') || o.deviceType;
 export const formatDate = (iso: string) =>
   new Date(iso.length === 10 ? `${iso}T12:00:00` : iso).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' });
 export const formatDateTime = (iso: string) =>
   new Date(iso).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+/** Dias inteiros entre a data e hoje, pelo calendário. */
+const daysSince = (iso: string) => {
+  const then = new Date(iso.length === 10 ? `${iso}T00:00:00` : iso);
+  return Math.round((new Date().setHours(0, 0, 0, 0) - then.setHours(0, 0, 0, 0)) / 86_400_000);
+};
+export const ago = (iso: string) => { const n = daysSince(iso); return n <= 0 ? 'hoje' : n === 1 ? 'há 1 dia' : `há ${n} dias`; };
 export function today() {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -140,12 +166,14 @@ export function whatsappUrl(phone: string, message: string) {
   return `https://wa.me/${digits.length <= 11 ? `55${digits}` : digits}?text=${encodeURIComponent(message)}`;
 }
 export const trackingUrl = (shop: Shop, token: string) => `${shop.publicUrl || location.origin}/acompanhar/${token}`;
-/** Mensagem pronta para o WhatsApp. O link só vai junto quando o cliente consegue abri-lo. */
-export function orderMessage(shop: Shop, o: { id: number; token: string; status: Status; customerName: string; deviceType: string; brand: string; model: string }) {
+const KIND_OF: Partial<Record<Status, MessageKind>> = { awaiting_approval: 'quote', waiting_part: 'part', ready: 'ready' };
+/** Mensagem pronta para o WhatsApp, com os textos de Ajustes. O link só vai junto quando o cliente consegue abri-lo. */
+export function orderMessage(shop: Shop, o: { id: number; token: string; status: Status; customerName: string; deviceType: string; brand: string; model: string }, kind: MessageKind = KIND_OF[o.status] ?? 'update', cents = 0) {
+  const text = fillMessage(shop.messages[kind], { cliente: o.customerName.split(/\s+/)[0]!, loja: shop.name, ordem: osNumber(o.id), aparelho: deviceName(o), valor: money(cents) });
+  if (kind === 'review') return shop.reviewUrl ? `${text} ${shop.reviewUrl}` : text;
   const url = trackingUrl(shop, o.token);
-  const reachable = !isLocalUrl(url);
-  const [text, link] = o.status === 'awaiting_approval' ? ['O orçamento está pronto e aguarda sua resposta.', 'Veja e responda aqui']
-    : o.status === 'ready' ? ['Seu aparelho está pronto para retirada.', 'Detalhes'] : ['Temos novidades sobre o serviço.', 'Acompanhe por aqui'];
-  return `Olá, ${o.customerName.split(/\s+/)[0]}! Aqui é da ${shop.name}, sobre a ordem ${osNumber(o.id)} (${deviceName(o)}). ${text}${reachable ? ` ${link}: ${url}` : ''}`;
+  if (isLocalUrl(url)) return text;
+  const label = kind === 'quote' ? 'Veja e responda aqui' : kind === 'ready' ? 'Detalhes' : kind === 'debt' ? (shop.pixKey ? 'Detalhes e Pix' : 'Detalhes') : 'Acompanhe por aqui';
+  return `${text} ${label}: ${url}`;
 }
 export const formValues = (form: HTMLFormElement) => Object.fromEntries(new FormData(form)) as Record<string, string>;

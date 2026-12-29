@@ -10,10 +10,10 @@ import { ItemList } from './Order.tsx';
 import { PhotoGrid } from './Photos.tsx';
 
 const STEPS = ['Recebido', 'Em análise', 'Orçamento', 'Conserto', 'Pronto', 'Entregue'];
-const STEP_OF: Record<Status, number> = { received: 0, diagnosing: 1, awaiting_approval: 2, approved: 2, rejected: 2, repairing: 3, ready: 4, delivered: 5, canceled: -1 };
+const STEP_OF: Record<Status, number> = { received: 0, diagnosing: 1, awaiting_approval: 2, approved: 2, rejected: 2, waiting_part: 3, repairing: 3, ready: 4, delivered: 5, canceled: -1 };
 const HEADLINE: Record<Status, string> = {
   received: 'Recebemos seu aparelho', diagnosing: 'Estamos analisando seu aparelho', awaiting_approval: 'Seu orçamento está pronto',
-  approved: 'Orçamento aprovado', rejected: 'Orçamento recusado', repairing: 'Seu aparelho está em conserto',
+  approved: 'Orçamento aprovado', rejected: 'Orçamento recusado', waiting_part: 'Aguardando a chegada de uma peça', repairing: 'Seu aparelho está em conserto',
   ready: 'Pronto para retirada', delivered: 'Aparelho entregue', canceled: 'Ordem cancelada',
 };
 

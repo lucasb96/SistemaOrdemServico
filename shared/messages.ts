@@ -1,0 +1,27 @@
+/** Textos do WhatsApp. O link de acompanhamento e o de avaliação são acrescentados no fim, quando existem. */
+export const MESSAGE_KINDS = ['quote', 'part', 'ready', 'update', 'debt', 'review'] as const;
+export type MessageKind = (typeof MESSAGE_KINDS)[number];
+export type Messages = Record<MessageKind, string>;
+
+export const MESSAGE_LABEL: Record<MessageKind, string> = {
+  quote: 'Orçamento aguardando resposta', part: 'Aguardando peça', ready: 'Pronto para retirada',
+  update: 'Outras novidades da ordem', debt: 'Cobrança de valor em aberto', review: 'Pós-venda',
+};
+const opening = 'Olá, {cliente}! Aqui é da {loja}, sobre a ordem {ordem} ({aparelho}).';
+export const DEFAULT_MESSAGES: Messages = {
+  quote: `${opening} O orçamento está pronto e aguarda sua resposta.`,
+  part: `${opening} Estamos aguardando a chegada de uma peça para continuar o conserto.`,
+  ready: `${opening} Seu aparelho está pronto para retirada.`,
+  update: `${opening} Temos novidades sobre o serviço.`,
+  debt: `${opening} Ficou em aberto o valor de {valor}. Podemos combinar o pagamento?`,
+  review: 'Olá, {cliente}! Aqui é da {loja}. Tudo certo com o aparelho {aparelho} depois do conserto? Se puder, conte como foi o atendimento.',
+};
+
+const VARIABLES = ['cliente', 'loja', 'ordem', 'aparelho'] as const;
+export const variablesOf = (kind: MessageKind): string[] => (kind === 'debt' ? [...VARIABLES, 'valor'] : [...VARIABLES]);
+/** Primeira palavra entre chaves que não existe neste texto, ou null. */
+export const unknownVariable = (kind: MessageKind, template: string) =>
+  [...template.matchAll(/\{([^{}]*)\}/g)].find(([, name]) => !variablesOf(kind).includes(name!))?.[0] ?? null;
+/** Troca tudo de uma vez, para um nome de cliente com chaves não ser lido como variável. */
+export const fillMessage = (template: string, values: Record<string, string>) =>
+  template.replace(/\{([^{}]*)\}/g, (whole, name: string) => (Object.hasOwn(values, name) ? values[name]! : whole));

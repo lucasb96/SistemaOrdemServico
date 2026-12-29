@@ -2,6 +2,7 @@ import { Copy, ExternalLink, MessageCircle, Plus, Printer, QrCode, Trash2 } from
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { MANUAL_STATUSES, type ManualStatus, type OrderDetail, type Part, type Service, STATUS_LABEL, statusBlock, totalCents } from '../../shared/domain.ts';
+import type { MessageKind } from '../../shared/messages.ts';
 import { useSession } from '../App.tsx';
 import { api, centsToInput, deviceName, feeText, formatDate, formatDateTime, formValues, isLate, isLocalUrl, money, orderMessage, osNumber, parseMoney, readMoney, today, trackingUrl, useAction, useGet, whatsappUrl } from '../lib.ts';
 import { Alert, Area, Field, Loading, StatusBadge, Tag } from '../ui.tsx';
@@ -55,15 +56,32 @@ function Progress({ order, onChange }: Props) {
     if (status === 'delivered' && balance > 0 && !confirm(`Ainda falta receber ${money(balance)}. Entregar mesmo assim?`)) return;
     void run(async () => onChange(await api('POST', `/orders/${order.id}/status`, { status })));
   };
+  const [waiting, setWaiting] = useState(false);
   return (
     <section className="card stack">
       <div className="split"><h2>Situação</h2><StatusBadge status={order.status} /></div>
       {order.dueDate && <p className={isLate(order) ? 'late' : 'muted'}>Previsão: {formatDate(order.dueDate)}{isLate(order) && ', atrasada'}</p>}
-      <div className="actions">
+      {order.partWait && !waiting && <div className="note split"><div><strong>{order.partWait.description || 'Peça não informada'}</strong>
+        <span className="block">{[order.partWait.supplier, order.partWait.eta ? `${order.partWait.eta < today() ? 'deveria ter chegado em' : 'chega em'} ${formatDate(order.partWait.eta)}` : 'sem previsão de chegada'].filter(Boolean).join(', ')}</span></div>
+        <button className="btn" onClick={() => setWaiting(true)}>Alterar</button></div>}
+      {waiting ? <form className="stack" onSubmit={(e) => {
+        e.preventDefault();
+        const { eta, ...values } = formValues(e.currentTarget);
+        void run(async () => { onChange(await api('POST', `/orders/${order.id}/status`, { status: 'waiting_part', part: { ...values, eta: eta || null } })); setWaiting(false); });
+      }}>
+        <h3>Aguardando peça</h3>
+        <div className="grid">
+          <Field label="Peça" name="description" maxLength={200} defaultValue={order.partWait?.description} error={error} errorKey="part.description" />
+          <Field label="Fornecedor" name="supplier" maxLength={120} defaultValue={order.partWait?.supplier} error={error} errorKey="part.supplier" />
+          <Field label="Previsão de chegada" name="eta" type="date" defaultValue={order.partWait?.eta ?? ''} error={error} errorKey="part.eta" />
+        </div>
+        <p className="muted">O cliente vê que a ordem aguarda uma peça. Estes detalhes ficam só para a equipe.</p>
+        <div className="actions"><button className="btn primary" disabled={busy}>Salvar</button><button type="button" className="btn" onClick={() => setWaiting(false)}>Descartar</button></div>
+      </form> : <div className="actions">
         {MANUAL_STATUSES.filter((s) => s !== order.status && !statusBlock(order.quoteStatus, s)).map((s) => (
-          <button key={s} className={s === 'canceled' ? 'btn danger' : 'btn'} disabled={busy} onClick={() => set(s)}>{s === 'canceled' ? 'Cancelar ordem' : STATUS_LABEL[s]}</button>
+          <button key={s} className={s === 'canceled' ? 'btn danger' : 'btn'} disabled={busy} onClick={() => (s === 'waiting_part' ? setWaiting(true) : set(s))}>{s === 'canceled' ? 'Cancelar ordem' : STATUS_LABEL[s]}</button>
         ))}
-      </div>
+      </div>}
       <div className="field half"><label htmlFor="technician">Responsável</label>
         <select id="technician" value={order.technicianId ?? ''} disabled={busy || !team.data} onChange={(e) => {
           const technicianId = e.target.value ? Number(e.target.value) : null;
@@ -247,13 +265,19 @@ function CustomerCard({ order }: { order: OrderDetail }) {
   const { shop } = useSession();
   const [copied, setCopied] = useState('');
   const url = trackingUrl(shop, order.token);
-  const message = orderMessage(shop, { ...order, customerName: order.customer.name });
+  const balance = balanceOf(order);
+  const contact = (label: string, kind?: MessageKind) => (
+    <a key={label} className={kind === 'review' && balance > 0 ? 'btn' : 'btn primary'} target="_blank" rel="noreferrer"
+      href={whatsappUrl(order.customer.phone, orderMessage(shop, { ...order, customerName: order.customer.name }, kind, balance))}><MessageCircle aria-hidden />{label}</a>
+  );
+  const served = order.status === 'delivered' && order.quoteStatus !== 'rejected';
   return (
     <section className="card stack">
       <h2>Cliente</h2>
       <p><Link to={`/clientes/${order.customer.id}`}><strong>{order.customer.name}</strong></Link><br />{order.customer.phone}</p>
       <div className="actions">
-        <a className="btn primary" href={whatsappUrl(order.customer.phone, message)} target="_blank" rel="noreferrer"><MessageCircle aria-hidden />Avisar no WhatsApp</a>
+        {order.status === 'delivered' && balance > 0 && contact('Cobrar no WhatsApp', 'debt')}
+        {served ? contact('Pedir avaliação', 'review') : !(order.status === 'delivered' && balance > 0) && contact('Avisar no WhatsApp')}
         <button className="btn" onClick={async () => { try { await navigator.clipboard.writeText(url); setCopied('Link copiado'); } catch { setCopied(url); } }}><Copy aria-hidden />Copiar link</button>
         <a className="btn" href={`/acompanhar/${order.token}`} target="_blank" rel="noreferrer"><ExternalLink aria-hidden />Ver como cliente</a>
       </div>

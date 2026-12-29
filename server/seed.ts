@@ -23,10 +23,10 @@ await call('PUT', '/admin/shop', {
   terms: 'Aparelhos não retirados em até 90 dias após o aviso poderão ter cobrança de armazenagem.',
 });
 
-for (const [name, email] of [['Téo Ramos', 'teo@bancada.app'], ['Lia Moura', 'lia@bancada.app']]) await call('POST', '/admin/users', { name, email, password: 'demo1234', role: 'technician' });
+for (const [name, email] of [['Téo Ramos', 'teo@bancada.app'], ['Lia Moura', 'lia@bancada.app']]) await call('POST', '/admin/users', { name, email, password: 'demo1234', role: 'technician', commissionBps: 1000 });
 const parts: Record<string, number> = {};
-for (const [name, quantity, minQuantity, costCents, priceCents] of [['Bateria', 6, 2, 9500, 18000], ['Tela compatível', 1, 2, 27000, 48000], ['Conector de carga', 9, 3, 3500, 12000], ['Capinha transparente', 14, 4, 800, 3500], ['Película de vidro', 0, 5, 400, 3000]] as const)
-  parts[name] = (await call<{ id: number }>('POST', '/parts', { name, quantity, minQuantity, costCents, priceCents })).id;
+for (const [index, [name, quantity, minQuantity, costCents, priceCents]] of ([['Bateria', 6, 2, 9500, 18000], ['Tela compatível', 1, 2, 27000, 48000], ['Conector de carga', 9, 3, 3500, 12000], ['Capinha transparente', 14, 4, 800, 3500], ['Película de vidro', 0, 5, 400, 3000]] as const).entries())
+  parts[name] = (await call<{ id: number }>('POST', '/parts', { name, sku: `789000000010${index}`, quantity, minQuantity, costCents, priceCents })).id;
 
 type Seed = [string, string, string, string, string, string, number, string | null, [('service' | 'part'), string, number][], string[]];
 const seeds: Seed[] = [
@@ -36,6 +36,8 @@ const seeds: Seed[] = [
   ['Beatriz Lemos', '(11) 95555-0144', 'Tablet', 'Apple', 'iPad 9', 'Não carrega', 1, 'Conector de carga oxidado.', [['part', 'Conector de carga', 12000], ['service', 'Troca do conector', 15000]], ['send', 'approve', 'delivered']],
   ['Pedro Sampaio', '(11) 95555-0155', 'Celular', 'Motorola', 'Edge 40', 'Sem som nas ligações', 5, null, [], []],
   ['Luciana Freitas', '(11) 95555-0166', 'Celular', 'Apple', 'iPhone 13', 'Tela trincada, toque falha no canto', 3, 'Tela danificada. Placa e câmera sem defeito.', [['part', 'Tela compatível', 48000], ['service', 'Troca de tela', 12000]], ['send']],
+  ['Marcos Vieira', '(11) 95555-0177', 'Notebook', 'Lenovo', 'IdeaPad 3', 'Teclas não funcionam', 1, 'Teclado com oxidação.', [['part', 'Teclado', 21000], ['service', 'Troca de teclado', 14000]], ['send', 'approve', 'waiting_part']],
+  ['Helena Duarte', '(11) 95555-0188', 'Celular', 'Xiaomi', 'Redmi Note 12', 'Não carrega', 0, 'Conector de carga quebrado.', [['part', 'Conector de carga', 12000], ['service', 'Troca do conector', 9000]], ['send', 'approve', 'delivered']],
 ];
 for (const [index, [name, phone, deviceType, brand, model, reportedIssue, due, diagnosis, items, steps]] of seeds.entries()) {
   const device = { deviceType, brand, model, reportedIssue, dueDate: day(due), condition: 'Marcas de uso', accessories: 'Carregador' };
@@ -44,9 +46,10 @@ for (const [index, [name, phone, deviceType, brand, model, reportedIssue, due, d
   if (diagnosis) await call('PUT', `/orders/${id}`, { ...device, diagnosis });
   if (items.length) await call('PUT', `/orders/${id}/items`, { items: items.map(([kind, description, unitCents]) => ({ kind, description, unitCents, quantity: 1, partId: parts[description] ?? null })) });
   for (const step of steps)
-    await (step === 'send' || step === 'approve' ? call('POST', `/orders/${id}/quote`, { action: step }) : call('POST', `/orders/${id}/status`, { status: step }));
+    await (step === 'send' || step === 'approve' ? call('POST', `/orders/${id}/quote`, { action: step }) : call('POST', `/orders/${id}/status`, { status: step, ...(step === 'waiting_part' ? { part: { description: 'Teclado IdeaPad 3', supplier: 'Distribuidora Central', eta: day(2) } } : {}) }));
 }
 await call('POST', '/orders/1/payments', { kind: 'payment', method: 'pix', amountCents: 15000 });
+await call('POST', '/orders/8/payments', { kind: 'payment', method: 'debit', amountCents: 10000 });
 await call('POST', '/orders/4/payments', { kind: 'payment', method: 'cash', amountCents: 27000 });
 for (const [name, priceCents, part] of [['Troca de bateria', 8000, 'Bateria'], ['Troca de tela', 12000, 'Tela compatível'], ['Limpeza interna', 9000, null]] as const)
   await call('POST', '/services', { name, priceCents, partId: part ? parts[part] : null });

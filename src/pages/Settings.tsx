@@ -1,18 +1,23 @@
 import { useEffect, useState } from 'react';
-import type { BackupStatus, NetworkStatus } from '../../shared/domain.ts';
+import { type BackupStatus, COMMISSION_BASE_LABEL, COMMISSION_BASES, type NetworkStatus } from '../../shared/domain.ts';
 import { PIX_KEY_LABEL, PIX_KEY_TYPES, pixKeyType } from '../../shared/pix.ts';
+import { useLocation } from 'react-router';
 import { useSession } from '../App.tsx';
 import { api, centsToInput, formatDateTime, formValues, readMoney, useAction, useGet } from '../lib.ts';
 import { program } from '../program.ts';
 import { Qr } from '../Qr.tsx';
 import { Alert, Area, Field, Loading } from '../ui.tsx';
+import { Messages } from './Messages.tsx';
+import { Recovery } from './Recovery.tsx';
 
 export function Settings() {
   const { user } = useSession();
+  const { hash } = useLocation();
+  useEffect(() => { if (hash) document.getElementById(hash.slice(1))?.scrollIntoView(); }, [hash]);
   return (
     <>
       <div className="page-head"><h1>Ajustes</h1></div>
-      <div className="stack narrow">{user.role === 'admin' && <><ShopForm /><NetworkAccess /><Backup /></>}<Password /></div>
+      <div className="stack narrow">{user.role === 'admin' && <><ShopForm /><Messages /><NetworkAccess /><Backup /></>}<Password />{user.role === 'admin' && <div id="recuperacao"><Recovery /></div>}</div>
     </>
   );
 }
@@ -46,6 +51,9 @@ function ShopForm() {
         <Field label="Chave Pix" name="pixKey" maxLength={100} autoComplete="off" defaultValue={shop.pixKey} hint="Aparece para o cliente. Deixe vazio para não usar Pix." error={error} />
         <Field label="Cidade da loja" name="pixCity" maxLength={60} defaultValue={shop.pixCity} hint="Exigida no código Pix" error={error} />
       </div>
+      <h2>Comissão</h2>
+      <div className="half field"><label htmlFor="commission-base">Calculada sobre</label><select id="commission-base" name="commissionBase" defaultValue={shop.commissionBase}>
+        {COMMISSION_BASES.map((b) => <option key={b} value={b}>{COMMISSION_BASE_LABEL[b]}</option>)}</select><small>O percentual de cada pessoa fica em Funcionários. Mudanças valem para as próximas entregas.</small></div>
       <h2>Impressão</h2>
       <Area label="Condições impressas na ordem" name="terms" rows={5} maxLength={4000} defaultValue={shop.terms} error={error} />
       <Alert error={error} />

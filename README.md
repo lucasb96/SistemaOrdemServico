@@ -10,22 +10,26 @@ Ordem de serviço para assistências técnicas de celular, informática e eletr�
 
 ## O que faz
 
-- Painel do dia: atrasos, orçamentos sem resposta, aparelhos para retirar e peças em falta
+- Painel do dia: atrasos, orçamentos sem resposta, aparelhos para retirar, valores a receber e peças em falta
 - Ordens com número, situação, previsão de entrega e aviso de atraso
 - Orçamento com peças e serviços, travado depois de liberado para o cliente
 - Link de acompanhamento, com aprovação ou recusa do orçamento
-- Mensagem pronta para o WhatsApp, que a loja confere e envia
+- Situação própria para quem espera peça, com fornecedor e previsão de chegada
+- Mensagens prontas para o WhatsApp, com textos que a loja pode mudar e pedido de avaliação no pós-venda
 - Histórico com anotações internas ou visíveis ao cliente
 - Técnico responsável por ordem e filtro "Só as minhas"
 - Pix com QR Code e copia e cola, já com o valor, no link do cliente e no balcão
 - Taxa de diagnóstico cobrada quando o orçamento é recusado, avisada ao cliente antes
 - Pagamentos com sinal, devolução e estorno; fechamento de caixa por dia
+- Lista de clientes que levaram o aparelho e ainda devem
+- Leitor de código de barras na venda e na entrada de estoque
 - Venda de balcão, com baixa no estoque e entrada no caixa
 - Despesas no caixa e lucro do período nos relatórios
 - Serviços com preço pronto, que já trazem a peça para o orçamento
 - Estoque de peças, com baixa quando o conserto começa e aviso de reposição
 - Garantia calculada na entrega, com nova ordem ligada à original
-- Relatórios de recebimentos, entregas, custo de peças e desempenho por técnico
+- Relatórios de recebimentos, entregas, custo de peças e comissão por técnico
+- Planilha do Excel com caixa, vendas, entregas e fechamentos do período
 - Backup automático diário, segunda cópia em outra pasta e restauração pela tela
 - Senha do aparelho, visível só para a equipe e apagada na entrega
 - Assinatura do cliente na tela, na entrada e na retirada
@@ -35,6 +39,7 @@ Ordem de serviço para assistências técnicas de celular, informática e eletr�
 - Fotos do aparelho na entrada e na saída, visíveis ao cliente no link
 - Cadastro de clientes
 - Cadastro de funcionários, com acesso de administrador ou técnico
+- Código de recuperação para o administrador que esquecer a senha
 
 ## Testar com dados fictícios
 
@@ -100,7 +105,7 @@ npm run dev   # interface em http://localhost:5173, API na porta 4180
 npm test
 ```
 
-React e TypeScript na interface, Hono no servidor e o SQLite embutido no Node. As regras de situação e orçamento ficam em `shared/domain.ts`; estoque, caixa e relatórios, em `server/management.ts`; o Pix, em `shared/pix.ts`; o instalador do Windows, em `server/desktop.ts` e `build/instalador.ts`; a janela do programa, em `build/programa/Bancada.cs`.
+React e TypeScript na interface, Hono no servidor e o SQLite embutido no Node. As regras de situação e orçamento ficam em `shared/domain.ts`; estoque, caixa e relatórios, em `server/management.ts`; a planilha, em `server/export.ts`; os textos do WhatsApp, em `shared/messages.ts`; o Pix, em `shared/pix.ts`; o instalador do Windows, em `server/desktop.ts` e `build/instalador.ts`; a janela do programa, em `build/programa/Bancada.cs`.
 
 ## Limites atuais
 

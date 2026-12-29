@@ -1,9 +1,10 @@
-import { Boxes, ChartNoAxesColumn, ClipboardList, IdCard, LayoutDashboard, LogOut, Maximize2, Minus, Settings as Gear, ShoppingBag, Users, Wallet, Wrench, X } from 'lucide-react';
+import { Banknote, Boxes, ChartNoAxesColumn, ClipboardList, IdCard, LayoutDashboard, LogOut, Maximize2, Minus, Settings as Gear, ShoppingBag, Users, Wallet, Wrench, X } from 'lucide-react';
 import { createContext, useContext, useEffect } from 'react';
 import { Link, NavLink, Outlet, Route, Routes } from 'react-router';
 import type { Session, Shop, User } from '../shared/domain.ts';
 import { api, useAction, useGet } from './lib.ts';
 import { Auth } from './pages/Auth.tsx';
+import { Balances } from './pages/Balances.tsx';
 import { CustomerDetail, Customers } from './pages/Customers.tsx';
 import { Dashboard } from './pages/Dashboard.tsx';
 import { Cash, Reports } from './pages/Finance.tsx';
@@ -22,7 +23,7 @@ import { Track } from './pages/Track.tsx';
 import { program } from './program.ts';
 import { Loading } from './ui.tsx';
 
-interface AppSession { user: User; shop: Shop; reload: () => Promise<void> }
+interface AppSession { user: User; shop: Shop; needsRecovery: boolean; reload: () => Promise<void> }
 const SessionContext = createContext<AppSession | null>(null);
 export const useSession = () => useContext(SessionContext)!;
 
@@ -38,6 +39,7 @@ export function App() {
           <Route index element={<Dashboard />} />
           <Route path="/ordens" element={<Orders />} />
           <Route path="/vendas" element={<Sales />} />
+          <Route path="/receber" element={<Balances />} />
           <Route path="/servicos" element={<Services />} />
           <Route path="/ordens/nova" element={<NewOrder />} />
           <Route path="/ordens/:id" element={<Order />} />
@@ -64,7 +66,7 @@ function Staff() {
   }, [reload]);
   if (!data) return <Loading error={error} retry={reload} />;
   if (!data.user) return <><Auth setup={data.needsSetup} shopName={data.shop.name} onDone={reload} /><div className="window-corner"><WindowControls /></div></>;
-  return <SessionContext value={{ user: data.user, shop: data.shop, reload }}><Outlet /></SessionContext>;
+  return <SessionContext value={{ user: data.user, shop: data.shop, needsRecovery: data.needsRecovery, reload }}><Outlet /></SessionContext>;
 }
 
 /** Em tela cheia a janela não tem barra de título, então os botões dela ficam aqui. Só aparece no programa instalado. */
@@ -92,6 +94,7 @@ function Layout() {
           <NavLink to="/" end><LayoutDashboard aria-hidden />Painel</NavLink>
           <NavLink to="/ordens"><ClipboardList aria-hidden />Ordens</NavLink>
           <NavLink to="/vendas"><ShoppingBag aria-hidden />Vendas</NavLink>
+          <NavLink to="/receber"><Banknote aria-hidden />A receber</NavLink>
           <NavLink to="/clientes"><Users aria-hidden />Clientes</NavLink>
           <NavLink to="/estoque"><Boxes aria-hidden />Estoque</NavLink>
           <NavLink to="/servicos"><Wrench aria-hidden />Serviços</NavLink>

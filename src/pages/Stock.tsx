@@ -1,9 +1,10 @@
-import { Search } from 'lucide-react';
+import { ScanBarcode, Search, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { money, type Part, type StockMovement } from '../../shared/domain.ts';
 import { api, ApiError, centsToInput, formatDateTime, formValues, osNumber, readMoney, useAction, useGet } from '../lib.ts';
 import { Alert, Field, Loading } from '../ui.tsx';
+import { CodeField, findByCode } from './Scan.tsx';
 
 const isLow = (p: Part) => p.active && p.quantity <= p.minQuantity;
 
@@ -11,14 +12,17 @@ export function Stock() {
   const { data, error, reload } = useGet<Part[]>('/parts');
   const [term, setTerm] = useState('');
   const [onlyLow, setOnlyLow] = useState(false);
-  const [open, setOpen] = useState<number | 'new' | null>(null);
+  const [open, setOpen] = useState<number | 'new' | 'entry' | null>(null);
+  const [newCode, setNewCode] = useState('');
   const low = data?.filter(isLow).length ?? 0;
   const shown = data?.filter((p) => (!onlyLow || isLow(p)) && `${p.name} ${p.sku}`.toLowerCase().includes(term.trim().toLowerCase()));
   return (
     <>
-      <div className="page-head"><h1>Estoque</h1>{open !== 'new' && <button className="btn primary" onClick={() => setOpen('new')}>Cadastrar peça</button>}</div>
-      {open === 'new' && <PartForm onClose={() => setOpen(null)} onSaved={async () => { await reload(); setOpen(null); }} />}
-      <div className="search"><Search aria-hidden /><input type="search" aria-label="Buscar peças" placeholder="Nome ou código" value={term} onChange={(e) => setTerm(e.target.value)} /></div>
+      <div className="page-head"><h1>Estoque</h1>{open !== 'new' && open !== 'entry' && <div className="actions"><button className="btn" onClick={() => setOpen('entry')}><ScanBarcode aria-hidden />Dar entrada</button><button className="btn primary" onClick={() => { setNewCode(''); setOpen('new'); }}>Cadastrar peça</button></div>}</div>
+      {open === 'entry' && <Entry parts={data} onClose={() => setOpen(null)} onSaved={reload} onUnknown={(code) => { setNewCode(code); setOpen('new'); }} />}
+      {open === 'new' && <PartForm code={newCode} onClose={() => setOpen(null)} onSaved={async () => { await reload(); setOpen(null); }} />}
+      <div className="search"><Search aria-hidden /><input type="search" aria-label="Buscar peças" placeholder="Nome ou código" value={term} onChange={(e) => setTerm(e.target.value)}
+        onKeyDown={(e) => { const found = e.key === 'Enter' ? findByCode(data ?? [], term) : []; if (found.length === 1) setOpen(found[0]!.id); }} /></div>
       {low > 0 && <div className="filters"><button aria-pressed={onlyLow} onClick={() => setOnlyLow(!onlyLow)}>Precisa repor <b>{low}</b></button></div>}
       {!shown ? <Loading error={error} retry={reload} /> : shown.length ? <ul className="card team">{shown.map((p) => (
         <li key={p.id}>{open === p.id ? <PartDetail part={p} onClose={() => setOpen(null)} onSaved={reload} /> : <>
@@ -31,7 +35,47 @@ export function Stock() {
   );
 }
 
-function PartForm({ part, onClose, onSaved }: { part?: Part; onClose: () => void; onSaved: () => Promise<void> }) {
+interface EntryRow { part: Part; quantity: string }
+/** Conferência de uma compra: cada leitura soma uma unidade. */
+function Entry({ parts, onClose, onSaved, onUnknown }: { parts: Part[] | undefined; onClose: () => void; onSaved: () => Promise<void>; onUnknown: (code: string) => void }) {
+  const { busy, error, run } = useAction();
+  const [rows, setRows] = useState<EntryRow[]>([]);
+  const [done, setDone] = useState('');
+  const add = (part: Part) => {
+    setDone('');
+    setRows((all) => (all.some((r) => r.part.id === part.id)
+      ? all.map((r) => (r.part.id === part.id ? { ...r, quantity: String((Number(r.quantity) || 0) + 1) } : r)) : [...all, { part, quantity: '1' }]));
+  };
+  const valid = rows.length > 0 && rows.every((r) => /^[1-9]\d{0,3}$/.test(r.quantity));
+  const units = rows.reduce((n, r) => n + (Number(r.quantity) || 0), 0);
+  return (
+    <form className="card stack" onSubmit={(e) => {
+      e.preventDefault();
+      const { reason } = formValues(e.currentTarget);
+      void run(async () => {
+        await api('POST', '/parts/entries', { reason, items: rows.map((r) => ({ partId: r.part.id, quantity: Number(r.quantity) })) });
+        setRows([]); setDone(units === 1 ? 'Entrada de 1 unidade registrada' : `Entrada de ${units} unidades registrada`);
+        await onSaved();
+      });
+    }}>
+      <h2>Dar entrada</h2>
+      <div className="grid"><CodeField parts={parts} onFound={add} notFound={(code) => (rows.length ? 'Registre esta entrada e depois cadastre a peça.' : <button type="button" className="link" onClick={() => onUnknown(code)}>Cadastrar com este código</button>)} />
+        <div className="field"><label htmlFor="entry-part">Ou escolha a peça</label><select id="entry-part" value="" onChange={(e) => { const part = parts?.find((p) => p.id === Number(e.target.value)); if (part) add(part); }}>
+          <option value="">Peça…</option>{parts?.filter((p) => p.active).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></div></div>
+      {rows.length > 0 && <ul className="team">{rows.map((r) => (
+        <li key={r.part.id}><div><strong>{r.part.name}</strong><small>{r.part.quantity} em estoque</small></div>
+          <input className="short" aria-label={`Quantidade de ${r.part.name}`} inputMode="numeric" value={r.quantity} onChange={(e) => setRows((all) => all.map((x) => (x.part.id === r.part.id ? { ...x, quantity: e.target.value } : x)))} onKeyDown={(e) => { if (e.key === 'Enter') e.preventDefault(); }} />
+          <button type="button" className="icon-btn" aria-label={`Remover ${r.part.name}`} onClick={() => setRows((all) => all.filter((x) => x.part.id !== r.part.id))}><Trash2 aria-hidden /></button></li>
+      ))}</ul>}
+      <div className="half"><Field label="Motivo" name="reason" required maxLength={200} defaultValue="Compra" error={error} /></div>
+      <Alert error={error} />
+      <div className="actions"><button className="btn primary" disabled={busy || !valid}>Registrar entrada</button><button type="button" className="btn" onClick={() => { if (!rows.length || confirm('Descartar esta entrada?')) onClose(); }}>Fechar</button><span className="muted" role="status">{done}</span></div>
+      <p className="muted">O gasto com a compra é registrado à parte, no Caixa.</p>
+    </form>
+  );
+}
+
+function PartForm({ part, code, onClose, onSaved }: { part?: Part; code?: string; onClose: () => void; onSaved: () => Promise<void> }) {
   const { busy, error, run } = useAction();
   const save = (values: Record<string, string>, active: boolean) => run(async () => {
     const body = { name: values.name, sku: values.sku, minQuantity: Number(values.minQuantity), costCents: readMoney(values, 'costCents'), priceCents: readMoney(values, 'priceCents'), active };
@@ -43,7 +87,8 @@ function PartForm({ part, onClose, onSaved }: { part?: Part; onClose: () => void
       {!part && <h2>Nova peça</h2>}
       <div className="grid">
         <Field label="Nome" name="name" required maxLength={200} defaultValue={part?.name} error={error} />
-        <Field label="Código" name="sku" maxLength={60} defaultValue={part?.sku} error={error} />
+        <Field label="Código" name="sku" maxLength={60} defaultValue={part?.sku ?? code} hint="Pode ser lido com o leitor de código de barras" error={error}
+          onKeyDown={(e) => { if (e.key === 'Enter') e.preventDefault(); }} />
         {!part && <Field label="Quantidade atual" name="quantity" type="number" min={0} required defaultValue={0} error={error} />}
         <Field label="Avisar quando chegar a" name="minQuantity" type="number" min={0} required defaultValue={part?.minQuantity ?? 1} error={error} />
         <Field label="Custo em reais" name="costCents" inputMode="decimal" required defaultValue={centsToInput(part?.costCents ?? 0)} error={error} />

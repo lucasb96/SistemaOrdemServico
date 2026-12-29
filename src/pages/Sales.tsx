@@ -5,6 +5,7 @@ import { useSession } from '../App.tsx';
 import { api, centsToInput, formatDateTime, parseMoney, today, useAction, useGet } from '../lib.ts';
 import { PixBox } from '../Qr.tsx';
 import { Alert, Loading } from '../ui.tsx';
+import { CodeField } from './Scan.tsx';
 
 interface Row { key: number; description: string; quantity: string; price: string; partId: number | null }
 let nextKey = 0;
@@ -31,6 +32,11 @@ export function Sales() {
     if (existing) change(existing.key, { quantity: String((Number(existing.quantity) || 0) + 1) });
     else setRows((all) => [...all, { key: nextKey++, description: part.name, quantity: '1', price: centsToInput(part.priceCents), partId: part.id }]);
   };
+  const scan = (part: Part) => {
+    const inCart = Number(rows.find((r) => r.partId === part.id)?.quantity) || 0;
+    if (inCart >= part.quantity) return part.quantity ? `${part.name}: só há ${part.quantity} em estoque.` : `${part.name} está sem estoque.`;
+    addPart(part);
+  };
   const received = sales.data?.filter((s) => !s.voided).reduce((n, s) => n + s.totalCents, 0) ?? 0;
   return (
     <>
@@ -45,6 +51,7 @@ export function Sales() {
           });
         }}>
           <h2>Nova venda</h2>
+          <CodeField key={done} parts={parts.data} onFound={scan} />
           <div className="actions">
             <select className="from-stock" aria-label="Adicionar produto do estoque" value="" onChange={(e) => { const part = parts.data?.find((p) => p.id === Number(e.target.value)); if (part) addPart(part); }}>
               <option value="">Produto do estoque…</option>

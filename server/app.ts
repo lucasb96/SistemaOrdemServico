@@ -6,16 +6,18 @@ import { HTTPException } from 'hono/http-exception';
 import { secureHeaders } from 'hono/secure-headers';
 import { z } from 'zod';
 import {
-  CHECK_LABEL, CHECK_RESULT_LABEL, CHECK_RESULTS, type Checklist, CHECKS, type Customer, dueCents, type Item, MANUAL_STATUSES, MAX_PHOTOS,
-  money, type OrderDetail, type OrderEvent, type OrderList, orderPix, type OrderSummary, type Photo, type PublicOrder, type Session, type Shop, STAGE_LABEL, STATUS_LABEL, type Status, statusBlock, totalCents, type Unlock, type User,
+  type CommissionBase, COMMISSION_BASES, CHECK_LABEL, CHECK_RESULT_LABEL, CHECK_RESULTS, type Checklist, CHECKS, type Customer, dueCents, type Item, MANUAL_STATUSES, MAX_PHOTOS,
+  money, type PartWait, type OrderDetail, type OrderEvent, type OrderList, orderPix, type OrderSummary, type Photo, type PublicOrder, type Session, type Shop, STAGE_LABEL, STATUS_LABEL, type Status, statusBlock, totalCents, type Unlock, type User,
 } from '../shared/domain.ts';
+import { DEFAULT_MESSAGES, MESSAGE_KINDS, type Messages, unknownVariable } from '../shared/messages.ts';
 import { normalizePixKey, PIX_KEY_TYPES, pixText } from '../shared/pix.ts';
-import { hashPassword, hashToken, newToken, verifyPassword } from './auth.ts';
+import { hashPassword, hashRecoveryCode, hashToken, newRecoveryCode, newToken, verifyPassword } from './auth.ts';
 import type { Backups } from './backup.ts';
 import { transaction } from './db.ts';
+import { registerExportRoutes } from './export.ts';
 import { addDays, body, cents, fail, idParam, localDay, now, queries, required, text } from './http.ts';
 import { parseUnlock, registerIntakeRoutes, signaturesOf, unlockSchema } from './intake.ts';
-import { paidCents, paymentsOf, registerAdminRoutes, registerStaffRoutes, syncStock } from './management.ts';
+import { openBalances, paidCents, paymentsOf, registerAdminRoutes, registerStaffRoutes, syncStock } from './management.ts';
 import type { Network } from './network.ts';
 
 const COOKIE = 'bancada_session';
@@ -53,11 +55,13 @@ const itemsSchema = z.object({
   })).max(100),
 });
 const accountSchema = z.object({ name: required(120), email, password });
+const commission = z.int().min(0, 'Use um percentual de 0 a 100.').max(10_000, 'Use um percentual de 0 a 100.');
+const webUrl = (example: string) => z.union([z.literal(''), z.url({ protocol: /^https?$/, error: `Use um endereço completo, como ${example}` })]);
 const roleSchema = z.enum(['admin', 'technician']);
 const shopSchema = z.object({
   name: required(120), phone: text(30), address: text(200), warrantyDays: z.int().min(0).max(3650), terms: text(4000),
-  publicUrl: z.union([z.literal(''), z.url({ protocol: /^https?$/, error: 'Use um endereço completo, como https://minhaloja.com.br' })])
-    .transform((v) => v.replace(/\/+$/, '')),
+  publicUrl: webUrl('https://minhaloja.com.br').transform((v) => v.replace(/\/+$/, '')),
+  commissionBase: z.enum(COMMISSION_BASES).optional(),
   diagnosticFeeCents: cents, pixKeyType: z.enum(PIX_KEY_TYPES), pixKey: text(100), pixCity: text(60),
 }).transform(({ pixKeyType, ...v }, ctx) => {
   if (!v.pixKey) return v;
@@ -67,10 +71,19 @@ const shopSchema = z.object({
   return { ...v, pixKey: pixKey ?? '' };
 });
 
+const messagesSchema = z.object({
+  reviewUrl: webUrl('https://g.page/r/sua-loja/review'),
+  messages: z.object(Object.fromEntries(MESSAGE_KINDS.map((k) => [k, text(1000).superRefine((v, ctx) => {
+    const unknown = unknownVariable(k, v);
+    if (unknown) ctx.addIssue({ code: 'custom', message: `${unknown} não funciona neste texto. Confira a lista acima.` });
+  })])) as Record<keyof Messages, z.ZodString>),
+});
+
 type Env = { Variables: { user: User } };
 const SHOP = `SELECT name, phone, address, warranty_days warrantyDays, terms, public_url publicUrl,
-  pix_key pixKey, pix_city pixCity, diagnostic_fee_cents diagnosticFeeCents FROM shop`;
-const USER = 'SELECT u.id, u.name, u.email, u.role, u.active FROM users u';
+  pix_key pixKey, pix_city pixCity, diagnostic_fee_cents diagnosticFeeCents,
+  messages, review_url reviewUrl, commission_base commissionBase FROM shop`;
+const USER = 'SELECT u.id, u.name, u.email, u.role, u.active, u.commission_bps commissionBps FROM users u';
 const CUSTOMER = 'SELECT id, name, phone, email, document, notes, created_at createdAt FROM customers';
 const SUMMARY = `SELECT o.id, o.status, o.device_type deviceType, o.brand, o.model, c.name customerName, c.phone customerPhone,
   o.due_date dueDate, o.created_at createdAt,
@@ -81,7 +94,10 @@ export function createApp(db: DatabaseSync, backups?: Backups, network?: Network
   const { all, get, run } = queries(db);
 
   const toUser = (row: User): User => ({ ...row, active: Boolean(row.active) });
-  const shop = () => get<Shop>(SHOP)!;
+  const shop = (): Shop => {
+    const row = get<Omit<Shop, 'messages'> & { messages: string }>(SHOP)!;
+    return { ...row, messages: { ...DEFAULT_MESSAGES, ...JSON.parse(row.messages) as Partial<Messages> } };
+  };
   const hasUsers = () => get('SELECT 1 FROM users LIMIT 1') !== undefined;
 
   const failures = new Map<string, { count: number; until: number }>();
@@ -94,6 +110,13 @@ export function createApp(db: DatabaseSync, backups?: Backups, network?: Network
       `${USER} JOIN sessions s ON s.user_id = u.id WHERE s.token_hash = ? AND s.expires_at > ? AND u.active = 1`,
       hashToken(token), now());
     return row ? toUser(row) : null;
+  }
+
+  function countAttempt(address: string) {
+    for (const [key, entry] of failures) if (entry.until < Date.now()) failures.delete(key);
+    const attempt = failures.get(address) ?? { count: 0, until: Date.now() + FAILURE_WINDOW };
+    if (attempt.count >= MAX_FAILURES) fail(429, 'Muitas tentativas. Aguarde 15 minutos.');
+    failures.set(address, { ...attempt, count: attempt.count + 1 });
   }
 
   function startSession(c: Context, userId: number) {
@@ -125,10 +148,14 @@ export function createApp(db: DatabaseSync, backups?: Backups, network?: Network
   const ORDER = `SELECT id, customer_id customerId, token, status, device_type deviceType, brand, model, serial, accessories,
     condition, reported_issue reportedIssue, diagnosis, due_date dueDate, quote_status quoteStatus, quote_version quoteVersion,
     created_at createdAt, delivered_at deliveredAt, technician_id technicianId, warranty_of warrantyOf, warranty_until warrantyUntil,
-    diagnostic_fee_cents diagnosticFeeCents, checklist, unlock FROM orders`;
+    diagnostic_fee_cents diagnosticFeeCents, checklist, unlock,
+    part_description partDescription, part_supplier partSupplier, part_eta partEta FROM orders`;
   const findOrder = (where: string, arg: string | number): OrderRow | undefined => {
-    const row = get<Omit<OrderRow, 'checklist' | 'unlock'> & { checklist: unknown; unlock: unknown }>(`${ORDER} WHERE ${where} = ?`, arg);
-    return row && { ...row, checklist: row.checklist ? JSON.parse(String(row.checklist)) as Checklist : null, unlock: parseUnlock(row.unlock) as Unlock | null };
+    const found = get<Omit<OrderRow, 'checklist' | 'unlock' | 'partWait'> & { checklist: unknown; unlock: unknown; partDescription: string; partSupplier: string; partEta: string | null }>(`${ORDER} WHERE ${where} = ?`, arg);
+    if (!found) return undefined;
+    const { partDescription: description, partSupplier: supplier, partEta: eta, ...row } = found;
+    const partWait: PartWait | null = row.status === 'waiting_part' ? { description, supplier, eta } : null;
+    return { ...row, partWait, checklist: row.checklist ? JSON.parse(String(row.checklist)) as Checklist : null, unlock: parseUnlock(row.unlock) as Unlock | null };
   };
   const orderRow = (id: number) => findOrder('id', id) ?? fail(404, 'Ordem não encontrada.');
 
@@ -179,9 +206,11 @@ export function createApp(db: DatabaseSync, backups?: Backups, network?: Network
   // ---------- Acesso público ----------
   api.get('/session', (c) => {
     const user = sessionUser(c);
-    const session: Session = { needsSetup: !hasUsers(), user, shop: shop() };
+    const session: Session = { needsSetup: !hasUsers(), user, shop: shop(),
+      needsRecovery: user?.role === 'admin' && get("SELECT 1 FROM users WHERE id = ? AND recovery_hash = ''", user.id) !== undefined };
     // Visitantes só precisam do nome da loja.
-    if (!user) session.shop = { name: session.shop.name, phone: '', address: '', warrantyDays: 0, terms: '', publicUrl: '', pixKey: '', pixCity: '', diagnosticFeeCents: 0 };
+    if (!user) session.shop = { name: session.shop.name, phone: '', address: '', warrantyDays: 0, terms: '', publicUrl: '', pixKey: '', pixCity: '', diagnosticFeeCents: 0,
+      messages: DEFAULT_MESSAGES, reviewUrl: '', commissionBase: 'total' };
     return c.json(session);
   });
 
@@ -199,14 +228,28 @@ export function createApp(db: DatabaseSync, backups?: Backups, network?: Network
 
   api.post('/login', async (c) => {
     const v = await body(c, z.object({ email, password: z.string().max(200) }));
-    for (const [key, entry] of failures) if (entry.until < Date.now()) failures.delete(key);
-    const attempt = failures.get(v.email) ?? { count: 0, until: Date.now() + FAILURE_WINDOW };
-    if (attempt.count >= MAX_FAILURES) fail(429, 'Muitas tentativas. Aguarde 15 minutos.');
-    failures.set(v.email, { ...attempt, count: attempt.count + 1 });
+    countAttempt(v.email);
     const user = get<{ id: number; hash: string }>('SELECT id, password_hash hash FROM users WHERE email = ? AND active = 1', v.email);
     // Sempre calcula o hash, para o tempo de resposta não revelar se o e-mail existe.
     const valid = await verifyPassword(v.password, user?.hash ?? (await dummyHash));
     if (!user || !valid) return fail(401, 'E-mail ou senha incorretos.');
+    failures.delete(v.email);
+    startSession(c, user.id);
+    return c.json({ ok: true });
+  });
+
+  /** O código vale uma vez. A resposta é a mesma para e-mail e código errados. */
+  api.post('/recover', async (c) => {
+    const v = await body(c, z.object({ email, code: required(60), password }));
+    countAttempt(v.email);
+    const hash = await hashPassword(v.password);
+    const user = transaction(db, () => {
+      const found = get<{ id: number }>("SELECT id FROM users WHERE email = ? AND active = 1 AND role = 'admin' AND recovery_hash = ?", v.email, hashRecoveryCode(v.code))
+        ?? fail(400, 'E-mail ou código incorretos. O código vale uma vez só.');
+      run("UPDATE users SET password_hash = ?, recovery_hash = '' WHERE id = ?", hash, found.id);
+      run('DELETE FROM sessions WHERE user_id = ?', found.id);
+      return found;
+    });
     failures.delete(v.email);
     startSession(c, user.id);
     return c.json({ ok: true });
@@ -355,6 +398,7 @@ export function createApp(db: DatabaseSync, backups?: Backups, network?: Network
     const { id } = orderRow(idParam(c));
     const name = technicianId ? technicianName(technicianId) : 'ninguém';
     run('UPDATE orders SET technician_id = ? WHERE id = ?', technicianId, id);
+    updateCommission(id);
     addEvent(id, c.var.user.id, `Responsável: ${name}`, false);
     return c.json(orderDetail(id));
   });
@@ -390,6 +434,16 @@ export function createApp(db: DatabaseSync, backups?: Backups, network?: Network
     });
     return c.json(orderDetail(id));
   });
+
+  /** A comissão fica gravada na entrega, para uma mudança de percentual não alterar meses anteriores. */
+  function updateCommission(id: number) {
+    const o = orderRow(id);
+    const bps = o.status === 'delivered' && o.quoteStatus !== 'rejected' && o.technicianId
+      ? get<{ bps: number }>('SELECT commission_bps bps FROM users WHERE id = ?', o.technicianId)!.bps : 0;
+    const base: CommissionBase = shop().commissionBase;
+    const billed = totalCents(itemsOf(id).filter((i) => base === 'total' || i.kind === 'service'));
+    run('UPDATE orders SET commission_cents = ? WHERE id = ?', Math.round(billed * bps / 10_000), id);
+  }
 
   api.get('/network', async (c) => c.json((await network?.status()) ?? null));
 
@@ -461,11 +515,21 @@ export function createApp(db: DatabaseSync, backups?: Backups, network?: Network
   });
 
   api.post('/orders/:id/status', async (c) => {
-    const { status } = await body(c, z.object({ status: z.enum(MANUAL_STATUSES) }));
+    const { status, part } = await body(c, z.object({
+      status: z.enum(MANUAL_STATUSES),
+      part: z.object({ description: text(200), supplier: text(120), eta: z.iso.date('Data inválida.').nullable() }).optional(),
+    }));
     const id = idParam(c);
     transaction(db, () => {
       const o = orderRow(id);
-      if (o.status === status) return;
+      if (status === 'waiting_part' && (part || o.status !== status)) {
+        const wait = part ?? { description: '', supplier: '', eta: null };
+        run('UPDATE orders SET part_description = ?, part_supplier = ?, part_eta = ? WHERE id = ?', wait.description, wait.supplier, wait.eta, id);
+      }
+      const changed = o.partWait && part && (['description', 'supplier', 'eta'] as const).some((k) => o.partWait![k] !== part[k]);
+      const details = part && [part.description, part.supplier && `fornecedor ${part.supplier}`, part.eta && `chega em ${part.eta.split('-').reverse().join('/')}`].filter(Boolean).join(', ');
+      const noteDetails = () => { if (status === 'waiting_part' && details) addEvent(id, c.var.user.id, `Peça esperada: ${details}`, false); };
+      if (o.status === status) { if (changed) noteDetails(); return; }
       const blocked = statusBlock(o.quoteStatus, status);
       if (blocked) fail(409, blocked);
       const { warrantyDays } = shop();
@@ -474,11 +538,13 @@ export function createApp(db: DatabaseSync, backups?: Backups, network?: Network
         status, status === 'delivered' ? now() : null, covered ? addDays(localDay(), warrantyDays) : null, o.quoteStatus === 'sent' ? 'none' : o.quoteStatus, id);
       if (status === 'ready') run('UPDATE orders SET ready_at = ? WHERE id = ?', now(), id);
       addEvent(id, c.var.user.id, STATUS_LABEL[status], true);
+      noteDetails();
       if (o.unlock && (status === 'delivered' || status === 'canceled')) {
         run("UPDATE orders SET unlock = '' WHERE id = ?", id);
         addEvent(id, c.var.user.id, 'Senha do aparelho apagada', false);
       }
       updateStock(id, c.var.user.id);
+      updateCommission(id);
     });
     return c.json(orderDetail(id));
   });
@@ -518,6 +584,7 @@ export function createApp(db: DatabaseSync, backups?: Backups, network?: Network
   });
 
   registerStaffRoutes(api, db, { orderRow, orderDetail, itemsOf, summary: SUMMARY, addEvent });
+  api.get('/balances', (c) => c.json(openBalances(db)));
   registerIntakeRoutes(api, db, { orderRow, orderDetail, addEvent });
 
   // ---------- Administração ----------
@@ -525,7 +592,8 @@ export function createApp(db: DatabaseSync, backups?: Backups, network?: Network
     if (c.var.user.role !== 'admin') fail(403, 'Apenas administradores podem fazer isso.');
     await next();
   });
-  registerAdminRoutes(api, db);
+  const report = registerAdminRoutes(api, db);
+  registerExportRoutes(api, db, report, shop);
   api.get('/admin/backup', (c) => c.json(backups?.status() ?? null));
   api.post('/admin/backup', async (c) => {
     if (!backups) return fail(409, 'O backup não está ativo na demonstração.');
@@ -546,9 +614,24 @@ export function createApp(db: DatabaseSync, backups?: Backups, network?: Network
   });
   api.put('/admin/shop', async (c) => {
     const v = await body(c, shopSchema);
-    run('UPDATE shop SET name = ?, phone = ?, address = ?, warranty_days = ?, terms = ?, public_url = ?, pix_key = ?, pix_city = ?, diagnostic_fee_cents = ?',
-      v.name, v.phone, v.address, v.warrantyDays, v.terms, v.publicUrl, v.pixKey, v.pixCity, v.diagnosticFeeCents);
+    run('UPDATE shop SET name = ?, phone = ?, address = ?, warranty_days = ?, terms = ?, public_url = ?, pix_key = ?, pix_city = ?, diagnostic_fee_cents = ?, commission_base = COALESCE(?, commission_base)',
+      v.name, v.phone, v.address, v.warrantyDays, v.terms, v.publicUrl, v.pixKey, v.pixCity, v.diagnosticFeeCents, v.commissionBase ?? null);
     return c.json(shop());
+  });
+  api.put('/admin/messages', async (c) => {
+    const v = await body(c, messagesSchema);
+    // Só guarda o que é diferente, então apagar um texto volta ao original.
+    const own = Object.fromEntries(MESSAGE_KINDS.filter((k) => v.messages[k] && v.messages[k] !== DEFAULT_MESSAGES[k]).map((k) => [k, v.messages[k]]));
+    run('UPDATE shop SET messages = ?, review_url = ?', JSON.stringify(own), v.reviewUrl);
+    return c.json(shop());
+  });
+  api.post('/admin/recovery-code', async (c) => {
+    const v = await body(c, z.object({ current: z.string().max(200) }));
+    const { id } = c.var.user;
+    if (!(await verifyPassword(v.current, get<{ hash: string }>('SELECT password_hash hash FROM users WHERE id = ?', id)!.hash))) fail(400, 'A senha atual está incorreta.');
+    const code = newRecoveryCode();
+    run('UPDATE users SET recovery_hash = ? WHERE id = ?', hashRecoveryCode(code), id);
+    return c.json({ code }, 201);
   });
   api.put('/admin/network', async (c) => {
     const { enabled } = await body(c, z.object({ enabled: z.boolean() }));
@@ -559,19 +642,20 @@ export function createApp(db: DatabaseSync, backups?: Backups, network?: Network
   });
   api.get('/admin/users', (c) => c.json(all<User>(`${USER} ORDER BY u.name COLLATE NOCASE`).map(toUser)));
   api.post('/admin/users', async (c) => {
-    const v = await body(c, accountSchema.extend({ role: roleSchema }));
+    const v = await body(c, accountSchema.extend({ role: roleSchema, commissionBps: commission.default(0) }));
     const hash = await hashPassword(v.password);
     if (get('SELECT 1 FROM users WHERE email = ?', v.email)) fail(409, 'Já existe um usuário com esse e-mail.');
-    run('INSERT INTO users (name, email, password_hash, role) VALUES (?, ?, ?, ?)', v.name, v.email, hash, v.role);
+    run('INSERT INTO users (name, email, password_hash, role, commission_bps) VALUES (?, ?, ?, ?, ?)', v.name, v.email, hash, v.role, v.commissionBps);
     return c.json({ ok: true }, 201);
   });
   api.put('/admin/users/:id', async (c) => {
-    const v = await body(c, z.object({ name: required(120), email, role: roleSchema, active: z.boolean() }));
+    const v = await body(c, z.object({ name: required(120), email, role: roleSchema, active: z.boolean(), commissionBps: commission.optional() }));
     const id = idParam(c);
     // Como ninguém rebaixa a si mesmo, sempre sobra um administrador.
     if (id === c.var.user.id && (!v.active || v.role !== 'admin')) fail(409, 'Você não pode tirar o próprio acesso.');
     if (get('SELECT 1 FROM users WHERE email = ? AND id <> ?', v.email, id)) fail(409, 'Já existe um usuário com esse e-mail.');
-    const { changes } = run('UPDATE users SET name = ?, email = ?, role = ?, active = ? WHERE id = ?', v.name, v.email, v.role, v.active ? 1 : 0, id);
+    const { changes } = run('UPDATE users SET name = ?, email = ?, role = ?, active = ?, commission_bps = COALESCE(?, commission_bps) WHERE id = ?',
+      v.name, v.email, v.role, v.active ? 1 : 0, v.commissionBps ?? null, id);
     if (!changes) fail(404, 'Funcionário não encontrado.');
     if (!v.active) run('DELETE FROM sessions WHERE user_id = ?', id);
     return c.json({ ok: true });

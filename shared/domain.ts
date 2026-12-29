@@ -1,8 +1,9 @@
+import type { Messages } from './messages.ts';
 import { pixPayload } from './pix.ts';
 
 export const STATUSES = [
   'received', 'diagnosing', 'awaiting_approval', 'approved', 'rejected',
-  'repairing', 'ready', 'delivered', 'canceled',
+  'waiting_part', 'repairing', 'ready', 'delivered', 'canceled',
 ] as const;
 export type Status = (typeof STATUSES)[number];
 
@@ -12,6 +13,7 @@ export const STATUS_LABEL: Record<Status, string> = {
   awaiting_approval: 'Aguardando aprovação',
   approved: 'Orçamento aprovado',
   rejected: 'Orçamento recusado',
+  waiting_part: 'Aguardando peça',
   repairing: 'Em conserto',
   ready: 'Pronto para retirada',
   delivered: 'Entregue',
@@ -20,7 +22,7 @@ export const STATUS_LABEL: Record<Status, string> = {
 
 /** Os demais status só mudam pelo fluxo do orçamento. */
 export const MANUAL_STATUSES = [
-  'received', 'diagnosing', 'repairing', 'ready', 'delivered', 'canceled',
+  'received', 'diagnosing', 'waiting_part', 'repairing', 'ready', 'delivered', 'canceled',
 ] as const satisfies readonly Status[];
 export type ManualStatus = (typeof MANUAL_STATUSES)[number];
 
@@ -30,7 +32,7 @@ export type QuoteStatus = 'none' | 'sent' | 'approved' | 'rejected';
 export function statusBlock(quote: QuoteStatus, target: ManualStatus): string | null {
   if (quote === 'sent' && target !== 'canceled')
     return 'O orçamento está aguardando resposta. Registre a decisão ou reabra o orçamento.';
-  if (quote === 'rejected' && target === 'repairing')
+  if (quote === 'rejected' && (target === 'repairing' || target === 'waiting_part'))
     return 'O orçamento foi recusado. Reabra o orçamento antes de iniciar o conserto.';
   return null;
 }
@@ -99,9 +101,34 @@ export interface Expense { id: number; day: string; kind: ExpenseKind; descripti
 export interface Report {
   received: { method: Method; cents: number }[]; opened: number; delivered: number; billedCents: number; partsCostCents: number;
   averageDays: number | null; feesCents: number; approved: number; rejected: number; warranties: number;
-  technicians: { name: string; delivered: number; billedCents: number }[];
+  technicians: { name: string; delivered: number; billedCents: number; commissionCents: number }[];
   sales: number; salesCents: number; salesCostCents: number; expenses: { kind: ExpenseKind; cents: number }[];
 }
+/** Contas do relatório, iguais na tela e na planilha. */
+export function reportTotals(r: Report) {
+  const expense = (kind: ExpenseKind) => r.expenses.find((x) => x.kind === kind)?.cents ?? 0;
+  const sum = (kinds: readonly ExpenseKind[]) => kinds.reduce((n, k) => n + expense(k), 0);
+  const received = r.received.reduce((n, x) => n + x.cents, 0);
+  return {
+    expense, received, balance: received - sum(EXPENSE_KINDS),
+    profit: r.billedCents + r.feesCents + r.salesCents - r.partsCostCents - r.salesCostCents - sum(EXPENSE_KINDS.filter(countsAsCost)),
+  };
+}
+
+/** Sobre o que a comissão é calculada: tudo o que foi cobrado na ordem ou só os serviços. */
+export const COMMISSION_BASES = ['total', 'services'] as const;
+export type CommissionBase = (typeof COMMISSION_BASES)[number];
+export const COMMISSION_BASE_LABEL: Record<CommissionBase, string> = { total: 'Total da ordem, com as peças', services: 'Só a mão de obra' };
+
+/** Peça que a ordem espera. A previsão e o fornecedor são só da equipe. */
+export interface PartWait { description: string; supplier: string; eta: string | null }
+
+/** Ordem encerrada com diferença entre o devido e o pago. `balanceCents` negativo é dinheiro a devolver. */
+export interface OpenBalance {
+  id: number; token: string; status: Status; deviceType: string; brand: string; model: string;
+  customerId: number; customerName: string; customerPhone: string; closedAt: string; balanceCents: number;
+}
+
 export type BackupSource = 'local' | 'copy';
 export interface BackupPlace { dir: string; last: string | null; error: string; files: string[] }
 export interface BackupStatus extends BackupPlace { copy: BackupPlace | null }
@@ -115,14 +142,15 @@ export const STAGE_LABEL: Record<PhotoStage, string> = { in: 'Entrada', out: 'Sa
 export const MAX_PHOTOS = 10;
 export interface Photo { id: number; stage: PhotoStage; createdAt: string }
 
-export interface User { id: number; name: string; email: string; role: 'admin' | 'technician'; active: boolean }
+export interface User { id: number; name: string; email: string; role: 'admin' | 'technician'; active: boolean; commissionBps: number }
 export interface Shop {
   name: string; phone: string; address: string; warrantyDays: number; terms: string; publicUrl: string;
   pixKey: string; pixCity: string; diagnosticFeeCents: number;
+  messages: Messages; reviewUrl: string; commissionBase: CommissionBase;
 }
 /** Acesso por outros aparelhos na rede da loja. `fixed`: definido fora do sistema, pela variável HOST. */
 export interface NetworkStatus { enabled: boolean; url: string | null; fixed: boolean }
-export interface Session { needsSetup: boolean; user: User | null; shop: Shop }
+export interface Session { needsSetup: boolean; user: User | null; shop: Shop; /** Administrador que ainda não gerou o código para o caso de esquecer a senha. */ needsRecovery: boolean }
 export interface Customer { id: number; name: string; phone: string; email: string; document: string; notes: string; createdAt: string }
 export interface OrderEvent { id: number; message: string; public: boolean; author: string | null; createdAt: string }
 
@@ -135,14 +163,18 @@ export interface OrderList { orders: OrderSummary[]; hasMore: boolean; counts: P
 /** `since` é a data que põe a ordem no grupo: previsão, envio do orçamento ou quando ficou pronta. */
 export interface DashboardOrder extends OrderSummary { token: string; since: string }
 export const QUOTE_WAIT_DAYS = 2;
-export interface Dashboard { late: DashboardOrder[]; today: DashboardOrder[]; waiting: DashboardOrder[]; ready: DashboardOrder[]; lowParts: Pick<Part, 'id' | 'name' | 'quantity' | 'minQuantity'>[] }
+export interface DashboardPart extends Omit<DashboardOrder, 'since'> { since: string | null; partDescription: string; partSupplier: string }
+export interface Dashboard {
+  parts: DashboardPart[]; debts: { count: number; cents: number };
+  late: DashboardOrder[]; today: DashboardOrder[]; waiting: DashboardOrder[]; ready: DashboardOrder[]; lowParts: Pick<Part, 'id' | 'name' | 'quantity' | 'minQuantity'>[];
+}
 
 export interface OrderDetail extends Omit<OrderSummary, 'customerName' | 'customerPhone' | 'totalCents' | 'technicianName'> {
   token: string; serial: string; accessories: string; condition: string; reportedIssue: string; diagnosis: string;
   quoteStatus: QuoteStatus; quoteVersion: number; deliveredAt: string | null;
   technicianId: number | null; warrantyOf: number | null; warrantyUntil: string | null; warrantyOrders: number[]; payments: Payment[];
   diagnosticFeeCents: number; checklist: Checklist | null;
-  unlock: Unlock | null; signatures: Signature[];
+  unlock: Unlock | null; signatures: Signature[]; partWait: PartWait | null;
   customer: Customer; items: Item[]; events: OrderEvent[]; photos: Photo[];
 }
 

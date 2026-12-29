@@ -1,6 +1,6 @@
 # Documentação técnica do Bancada
 
-Para quem vai manter, adaptar ou avaliar o código. Vale para a versão 0.3.0. O uso das telas está no [manual](manual.md).
+Para quem vai manter, adaptar ou avaliar o código. Vale para a versão 0.4.0. O uso das telas está no [manual](manual.md).
 
 - [Visão geral](#visão-geral)
 - [Organização do código](#organização-do-código)
@@ -42,10 +42,12 @@ O mesmo servidor atende a janela, os celulares e a página do cliente. Ele roda 
 | Caminho | Conteúdo |
 |---|---|
 | `shared/domain.ts` | Tipos, rótulos e regras usados pelos dois lados: situação, valor devido, totais do caixa |
+| `shared/messages.ts` | Textos do WhatsApp e troca das palavras entre chaves |
 | `shared/pix.ts` | Validação de chave Pix e geração do código BR Code |
 | `server/index.ts` | Entrada: escolhe entre servir, instalar e desinstalar |
 | `server/app.ts` | Sessão, clientes, ordens, orçamento, fotos, página do cliente e administração |
-| `server/management.ts` | Painel, pagamentos, estoque, caixa e relatórios |
+| `server/export.ts`, `server/xlsx.ts` | Planilha do período e gravador de `.xlsx`, sem dependências |
+| `server/management.ts` | Painel, pagamentos, saldos em aberto, estoque, caixa e relatórios |
 | `server/sales.ts` | Vendas, serviços prontos e despesas |
 | `server/intake.ts` | Senha do aparelho e assinaturas |
 | `server/backup.ts` | Cópias diárias, segunda cópia e restauração |
@@ -149,7 +151,8 @@ Convenções:
 - **Dinheiro** é inteiro em centavos (`*_cents`).
 - **Instantes** são texto ISO em UTC (`*_at`). **Dias** são `AAAA-MM-DD` no fuso do servidor (`day`, `due_date`, `warranty_until`).
 - **Lançamentos** financeiros não são apagados: recebem `voided_at`.
-- **`orders.checklist` e `orders.unlock`** guardam JSON, ou texto vazio.
+- **`orders.checklist` e `orders.unlock`** guardam JSON, ou texto vazio. **`shop.messages`** guarda só os textos diferentes do original.
+- **Percentuais** são inteiros em centésimos (`commission_bps`: 1250 é 12,5%).
 
 ### Migrações
 
@@ -161,7 +164,9 @@ Convenções:
 
 A ordem tem duas informações separadas: a situação (`status`) e o orçamento (`quote_status`: `none`, `sent`, `approved` ou `rejected`). `awaiting_approval`, `approved` e `rejected` só são definidas pelo fluxo do orçamento. As demais são manuais.
 
-`statusBlock` impede duas mudanças: com o orçamento enviado, só é possível cancelar; com ele recusado, não se inicia o conserto.
+`statusBlock` impede duas mudanças: com o orçamento enviado, só é possível cancelar; com ele recusado, não se inicia o conserto nem se espera peça.
+
+`waiting_part` guarda peça, fornecedor e previsão em `orders.part_*`. A API só os devolve à equipe e enquanto a ordem está nessa situação.
 
 `quote_version` aumenta a cada envio. A resposta do cliente informa a versão que ele viu, e uma versão antiga recebe erro 409.
 
@@ -179,13 +184,21 @@ A taxa é copiada da loja na abertura da ordem, então mudar o padrão não afet
 
 ### Estoque
 
-`syncStock` compara o que a ordem deveria ter retirado com o que as movimentações registram e lança só a diferença. Por isso, pode ser chamada quantas vezes for preciso. As peças ficam retiradas em `repairing`, `ready` e `delivered`, exceto com o orçamento recusado. O estoque nunca fica negativo.
+`syncStock` compara o que a ordem deveria ter retirado com o que as movimentações registram e lança só a diferença. Por isso, pode ser chamada quantas vezes for preciso. As peças ficam retiradas em `repairing`, `ready` e `delivered`, exceto com o orçamento recusado. Em `waiting_part` nada muda: o que já foi retirado continua retirado. O estoque nunca fica negativo.
 
 ### Caixa e relatórios
 
 - `cashTotals` soma pagamentos e vendas e desconta despesas. O fechamento usa só a parte em dinheiro.
 - Com o dia fechado, nada é lançado, estornado ou cancelado nele.
 - O lucro usa ordens **entregues** no período, taxas, vendas, custo das peças e despesas em que `countsAsCost` é verdadeiro. O quadro de dinheiro usa a data do **recebimento** e todas as despesas.
+
+### Comissão
+
+`updateCommission` grava `orders.commission_cents` ao mudar a situação ou o responsável. Fora de `delivered`, sem responsável ou com o orçamento recusado, o valor é 0. O relatório soma o que foi gravado, então mudar percentual ou base não altera entregas anteriores.
+
+### Saldos em aberto
+
+`openBalances` aplica `dueCents` às ordens entregues e canceladas. Saldo positivo é dívida do cliente; negativo, devolução pendente.
 
 ### Garantia
 
@@ -197,7 +210,7 @@ A taxa é copiada da loja na abertura da ordem, então mudar o padrão não afet
 
 ## API
 
-Todas as rotas começam com `/api` e trocam JSON, exceto o envio de fotos, que usa `image/jpeg`. Métodos diferentes de `GET` exigem o `Content-Type` correspondente. Erros têm o formato:
+Todas as rotas começam com `/api` e trocam JSON, exceto o envio de fotos, que usa `image/jpeg`, e a planilha, que devolve `.xlsx`. Métodos diferentes de `GET` exigem o `Content-Type` correspondente. Erros têm o formato:
 
 ```json
 { "error": "Mensagem para a pessoa", "fields": { "customer.phone": "Informe o telefone com DDD." } }
@@ -219,6 +232,7 @@ Todas as rotas começam com `/api` e trocam JSON, exceto o envio de fotos, que u
 | `GET /session` | Sessão atual e se falta configurar |
 | `POST /setup` | Cria o primeiro administrador. Funciona uma vez |
 | `POST /login`, `POST /logout` | Entrar e sair |
+| `POST /recover` | Troca a senha de um administrador com o código de recuperação |
 | `GET /public/:token` | Dados da ordem para o cliente |
 | `GET /public/:token/photos/:photo` | Foto da ordem |
 | `POST /public/:token/decision` | Aprova ou recusa o orçamento |
@@ -241,7 +255,7 @@ Todas as rotas começam com `/api` e trocam JSON, exceto o envio de fotos, que u
 | `PUT /orders/:id/fee` | Taxa de diagnóstico |
 | `PUT /orders/:id/items` | Itens do orçamento |
 | `POST /orders/:id/quote` | `send`, `approve`, `reject` ou `reopen` |
-| `POST /orders/:id/status` | Situação |
+| `POST /orders/:id/status` | Situação. Com `waiting_part`, aceita `part` (`description`, `supplier`, `eta`) |
 | `POST /orders/:id/warranty` | Abre ordem de garantia |
 | `POST /orders/:id/notes` | Anotação |
 | `POST /orders/:id/photos/:stage` | Envia foto (`in` ou `out`) |
@@ -251,6 +265,8 @@ Todas as rotas começam com `/api` e trocam JSON, exceto o envio de fotos, que u
 | `POST /orders/:id/payments/:payment/void` | Estorno |
 | `GET /parts`, `POST /parts`, `PUT /parts/:id` | Estoque |
 | `GET /parts/:id/movements`, `POST /parts/:id/movements` | Movimentações |
+| `POST /parts/entries` | Entrada de várias peças, tudo ou nada |
+| `GET /balances` | Saldos em aberto |
 | `GET /services`, `POST /services`, `PUT /services/:id` | Serviços prontos |
 | `GET /sales/:day`, `POST /sales`, `POST /sales/:id/void` | Vendas de balcão |
 
@@ -259,6 +275,8 @@ Todas as rotas começam com `/api` e trocam JSON, exceto o envio de fotos, que u
 | Rota | Uso |
 |---|---|
 | `PUT /admin/shop` | Dados da loja |
+| `PUT /admin/messages` | Textos do WhatsApp e link de avaliação |
+| `POST /admin/recovery-code` | Gera o código de recuperação de quem está logado |
 | `PUT /admin/network` | Liga ou desliga o acesso pela rede |
 | `GET /admin/users`, `POST /admin/users`, `PUT /admin/users/:id` | Funcionários |
 | `PUT /admin/users/:id/password` | Redefine a senha de outra pessoa |
@@ -266,6 +284,7 @@ Todas as rotas começam com `/api` e trocam JSON, exceto o envio de fotos, que u
 | `POST /admin/cash/:day/closing`, `DELETE /admin/cash/:day/closing` | Fecha e reabre o caixa |
 | `POST /admin/cash/:day/expenses`, `POST /admin/cash/:day/expenses/:id/void` | Despesas |
 | `GET /admin/reports` | Relatório (`from`, `to`) |
+| `GET /admin/export` | Planilha do período (`from`, `to`) |
 | `GET /admin/backup`, `POST /admin/backup` | Situação e cópia imediata |
 | `PUT /admin/backup/copy` | Pasta da segunda cópia |
 | `POST /admin/backup/restore` | Restaura uma cópia |
@@ -273,6 +292,7 @@ Todas as rotas começam com `/api` e trocam JSON, exceto o envio de fotos, que u
 ## Segurança e privacidade
 
 - **Senhas** usam scrypt com sal. O login leva o mesmo tempo quando o e-mail não existe e bloqueia por 15 minutos após 10 erros.
+- **Código de recuperação:** 20 letras e números sorteados, por administrador e de uso único. O banco guarda só o hash, e as tentativas contam no mesmo limite do login.
 - **Sessões** duram 14 dias. O banco guarda só o hash do token, e o cookie é `HttpOnly` e `SameSite=Lax`, além de `Secure` sob HTTPS.
 - **CSRF:** exigir JSON ou JPEG obriga o navegador a fazer uma verificação prévia, que barra outros sites.
 - **Página do cliente:** o endereço usa um token aleatório de 128 bits. A resposta é montada campo a campo, e um teste garante que dados internos não aparecem.
@@ -305,6 +325,7 @@ O banco e os backups **não são criptografados** e contêm nome, telefone, CPF 
 | `tests/management.test.ts` | Estoque, pagamentos, caixa, garantia, relatórios, backup e migração |
 | `tests/features.test.ts` | Pix, taxa, verificação e acesso pela rede |
 | `tests/counter.test.ts` | Vendas, despesas, serviços, senha, assinaturas, painel e restauração |
+| `tests/shop.test.ts` | Recuperação de senha, espera de peça, saldos, comissão, códigos, mensagens e planilha |
 | `tests/lib.test.ts` | Funções da interface |
 
 As telas, a janela e o instalador não têm teste automático. Confira-os à mão antes de publicar.
@@ -335,7 +356,7 @@ Cada instalação atende uma loja. Para várias, rode uma instância por loja, c
 
 - Uma loja por instalação.
 - Sem nota fiscal, cobrança de cartão ou confirmação automática de Pix.
-- Sem recuperação de senha quando só há um administrador.
+- Sem recuperação de senha quando o único administrador perde também o código.
 - Sem exclusão de clientes ou ordens pela tela.
 - Sem atualização automática.
 - O nome digitado na aprovação e a assinatura na tela são registros simples, sem certificado digital.
