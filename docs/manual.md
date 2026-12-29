@@ -1,6 +1,6 @@
 # Manual do Bancada
 
-Para quem trabalha na loja: atendimento, técnicos e administração. Vale para a versão 0.4.0. As imagens usam dados fictícios.
+Para quem trabalha na loja: atendimento, técnicos e administração. Vale para a versão 0.5.0. As imagens usam dados fictícios.
 
 - [Primeiros passos](#primeiros-passos)
 - [Quem pode fazer o quê](#quem-pode-fazer-o-quê)
@@ -8,6 +8,9 @@ Para quem trabalha na loja: atendimento, técnicos e administração. Vale para 
 - [O que o cliente vê](#o-que-o-cliente-vê)
 - [Painel do dia](#painel-do-dia)
 - [A receber](#a-receber)
+- [Aparelhos esquecidos](#aparelhos-esquecidos)
+- [Contas a pagar](#contas-a-pagar)
+- [Clientes repetidos](#clientes-repetidos)
 - [Venda de balcão](#venda-de-balcão)
 - [Estoque](#estoque)
 - [Serviços prontos](#serviços-prontos)
@@ -15,6 +18,8 @@ Para quem trabalha na loja: atendimento, técnicos e administração. Vale para 
 - [Relatórios](#relatórios)
 - [Funcionários e comissão](#funcionários-e-comissão)
 - [Mensagens do WhatsApp](#mensagens-do-whatsapp)
+- [Cor do sistema](#cor-do-sistema)
+- [Registro de mudanças](#registro-de-mudanças)
 - [Celulares e etiquetas](#celulares-e-etiquetas)
 - [Backup e restauração](#backup-e-restauração)
 - [Problemas comuns](#problemas-comuns)
@@ -29,7 +34,7 @@ Para quem trabalha na loja: atendimento, técnicos e administração. Vale para 
 
 ### Guardar o código de recuperação
 
-Em **Ajustes > Código de recuperação**, digite sua senha, clique em **Gerar código** e imprima. O código aparece uma vez só.
+Em **Ajustes > Segurança**, digite sua senha, clique em **Gerar código** e imprima. O código aparece uma vez só.
 
 Se esquecer a senha, clique em **Esqueci a senha** na tela de entrada e informe e-mail, código e senha nova. O código vale uma vez, então gere outro depois de usar. Quem tiver o papel consegue entrar como administrador: guarde-o fora do balcão.
 
@@ -37,12 +42,13 @@ Cada administrador tem o próprio código. Técnicos que esquecem a senha pedem 
 
 ### Preencher os Ajustes
 
-Antes de receber o primeiro aparelho, abra **Ajustes** e preencha:
+Antes de receber o primeiro aparelho, abra **Ajustes** e preencha as seções **Loja** e **Cobrança**:
 
 | Campo | Para que serve |
 |---|---|
 | Nome, telefone e endereço | Aparecem na ordem impressa e na página do cliente |
 | Garantia em dias | Calculada a partir da entrega. Use 0 para não dar garantia |
+| Taxa da maquininha | Percentual que a operadora desconta no débito e no crédito. Sai do lucro nos relatórios |
 | Taxa de diagnóstico | Valor sugerido em cada nova ordem. Use 0,00 para não cobrar |
 | Chave Pix e cidade | Geram o QR Code de pagamento. A cidade é exigida pelo padrão do Pix |
 | Comissão calculada sobre | O total da ordem ou só a mão de obra. Veja [Funcionários e comissão](#funcionários-e-comissão) |
@@ -66,9 +72,11 @@ Ao fechar, o Bancada faz um último backup e desliga. Os celulares da loja perde
 | Receber, devolver e estornar pagamentos | Sim | Sim |
 | Trocar a própria senha | Sim | Sim |
 | Excluir foto de ordem encerrada | Não | Sim |
-| Caixa, despesas, relatórios e planilha | Não | Sim |
+| Aparelhos esquecidos, nota do fornecedor e contagem de estoque | Sim | Sim |
+| Contas a pagar, caixa, despesas, relatórios e planilha | Não | Sim |
+| Juntar cadastros de clientes | Não | Sim |
 | Funcionários | Não | Sim |
-| Dados da loja, mensagens, acesso pela rede e backup | Não | Sim |
+| Dados da loja, cor, mensagens, acesso pela rede, backup e registro de mudanças | Não | Sim |
 
 ## Do recebimento à entrega
 
@@ -78,8 +86,8 @@ Ao fechar, o Bancada faz um último backup e desliga. Os celulares da loja perde
 
 Clique em **Nova ordem** e preencha:
 
-- **Cliente:** digite o nome. Se ele já tiver cadastro, aparece na lista logo abaixo. Se não, informe o telefone com DDD e o cadastro é feito junto com a ordem.
-- **Aparelho:** tipo e defeito relatado são obrigatórios. Anote riscos e trincas em **Estado do aparelho**.
+- **Cliente:** digite o nome. Se ele já tiver cadastro, aparece na lista logo abaixo. Se não, informe o telefone com DDD e o cadastro é feito junto com a ordem. Se o telefone já for de alguém, o sistema pergunta se é a mesma pessoa.
+- **Aparelho:** tipo e defeito relatado são obrigatórios. Anote riscos e trincas em **Estado do aparelho**. Ao digitar o **número de série ou IMEI**, o sistema mostra se o aparelho já passou pela loja, os consertos anteriores e se ainda há garantia.
 - **Senha do aparelho:** PIN, senha ou desenho. Só a equipe vê, e ela é apagada quando a ordem é entregue ou cancelada.
 - **Verificação na entrada:** teste tela, câmera, som, botões e carregamento na frente do cliente. Marque **Não testado** quando o aparelho não ligar.
 - **Taxa de diagnóstico:** confira o valor e avise o cliente antes de ficar com o aparelho.
@@ -118,7 +126,9 @@ Depois que o cliente vê o orçamento, a taxa só pode diminuir. Para dispensá-
 
 ### 5. Consertar
 
-Mude a situação para **Em conserto**. Nesse momento, as peças do orçamento saem do estoque. Se faltar alguma, o sistema avisa e não muda a situação. Se a ordem for cancelada ou o orçamento for reaberto, as peças voltam.
+O quadro **Situação** mostra em que ponto a ordem está e destaca o próximo passo em um botão. As outras situações ficam em **Mudar para**.
+
+Use **Iniciar conserto**. Nesse momento, as peças do orçamento saem do estoque. Se faltar alguma, o sistema avisa e não muda a situação. Se a ordem for cancelada ou o orçamento for reaberto, as peças voltam.
 
 | Situação | Quando usar |
 |---|---|
@@ -145,9 +155,9 @@ Para Pix, abra **Mostrar Pix para o cliente pagar aqui**. O QR Code já vem com 
 
 ### 7. Entregar
 
-1. Mude para **Pronto para retirada** e use **Avisar no WhatsApp**. A mensagem vem escrita, e você confere e envia.
+1. Use **Marcar como pronto** e depois **Avisar no WhatsApp**. A mensagem vem escrita, e você confere e envia.
 2. Na retirada, colha a assinatura de **Retirada**.
-3. Mude para **Entregue**. Se faltar receber algo, o sistema pergunta antes, e a ordem passa a aparecer em [A receber](#a-receber).
+3. Use **Registrar entrega**. Se faltar receber algo, o sistema pergunta antes, e a ordem passa a aparecer em [A receber](#a-receber).
 4. Alguns dias depois, use **Pedir avaliação** na ordem para o contato de pós-venda.
 
 A garantia começa na entrega. Se o aparelho voltar dentro do prazo, abra a ordem original e use **Acionar garantia**. O sistema cria uma nova ordem ligada à primeira.
@@ -172,14 +182,16 @@ O link **não** mostra a senha do aparelho, o número de série, o telefone, o s
 
 ![Painel do dia](imagens/painel.png)
 
-É a tela inicial. Mostra só o que pede atenção:
+É a tela inicial. Os números do alto resumem o dia, e cada um abre a lista correspondente. Abaixo, aparece só o que pede atenção:
 
 - **Atrasadas:** passaram da previsão e ainda não estão prontas.
 - **Para entregar hoje:** a previsão é para hoje.
 - **Orçamentos sem resposta:** enviados há 2 dias ou mais.
 - **Prontas para retirada:** as mais antigas primeiro.
 - **Aguardando peça:** com a peça, o fornecedor e a previsão de chegada. A data fica em vermelho quando já passou.
+- **Esquecidas:** aparelhos prontos há 30 dias ou mais.
 - **A receber:** total que os clientes devem por aparelhos já entregues.
+- **A pagar:** contas vencidas ou que vencem em até 3 dias. Só administradores veem.
 - **Peças para repor:** chegaram à quantidade de aviso.
 
 O botão **Avisar** abre o WhatsApp do cliente com a mensagem pronta.
@@ -192,6 +204,30 @@ Lista os aparelhos já entregues com saldo em aberto, dos mais antigos para os m
 
 Se um cliente pagou mais do que devia, como o sinal de uma ordem cancelada, ele aparece em **A devolver aos clientes**.
 
+## Aparelhos esquecidos
+
+![Aparelhos esquecidos](imagens/esquecidos.png)
+
+Lista os aparelhos prontos há 30, 60 e 90 dias que ninguém buscou. Abra pelo Painel ou pelo botão em **Ordens**.
+
+**Avisar** abre o WhatsApp com uma mensagem própria, que diz há quantos dias o aparelho está pronto. O sistema anota no histórico da ordem que a conversa foi aberta, com data e nome de quem abriu. Ele não tem como saber se a mensagem foi enviada.
+
+## Contas a pagar
+
+![Contas a pagar](imagens/contas.png)
+
+Só para administradores. Cadastre aluguel, luz, internet e fornecedores com o vencimento.
+
+- **Repetir todo mês** cria a próxima conta sozinha quando a atual é paga. Uma conta do dia 31 vence no último dia dos meses mais curtos.
+- **Pagar** pede o valor e a forma e lança a despesa no caixa de hoje. Não lance de novo no Caixa.
+- **Pagou por engano?** Cancele a despesa no Caixa do dia. A conta volta a ficar em aberto.
+
+## Clientes repetidos
+
+O sistema reconhece o mesmo telefone mesmo escrito de outro jeito, com ou sem +55 e o nono dígito. Quando há cadastros com telefone igual, administradores veem **Telefones repetidos** em **Clientes**.
+
+Escolha o cadastro que fica e clique em **Juntar ao que fica** no outro. As ordens passam para o que fica, e os dados que só o outro tinha também. **Isso não pode ser desfeito**, então confira se é mesmo a mesma pessoa: famílias costumam dividir o telefone.
+
 ## Venda de balcão
 
 ![Venda de balcão](imagens/vendas.png)
@@ -200,7 +236,7 @@ Para vender capinha, película ou carregador sem abrir ordem:
 
 1. Passe o leitor no código de barras, escolha um **Produto do estoque** ou adicione um **Item avulso**.
 2. Ajuste a quantidade e o preço. Para dar desconto, mude o preço.
-3. Escolha a forma de pagamento. No Pix, o QR Code aparece na hora.
+3. Escolha a forma de pagamento. No Pix, o QR Code aparece na hora. Se o cliente pagar de duas formas ou mais, use **Dividir pagamento** e informe o valor de cada uma.
 4. Clique em **Registrar venda**. O estoque baixa e o valor entra no caixa.
 
 Uma venda errada pode ser cancelada no mesmo dia, com o caixa aberto, e os produtos voltam ao estoque. Depois disso, registre a devolução do dinheiro como despesa no Caixa e a entrada do produto no Estoque.
@@ -228,7 +264,30 @@ Quando chegar uma compra:
 1. Clique em **Dar entrada** e leia as peças. Cada leitura soma uma unidade, e a quantidade também pode ser digitada.
 2. Se um código não existir, o sistema oferece cadastrar a peça com ele.
 3. Confira e clique em **Registrar entrada**.
-4. Registre o gasto no Caixa como **Compra de peças**.
+4. Registre o gasto no Caixa como **Compra de peças**, ou em **Contas a pagar** se for a prazo.
+
+### Importar a nota do fornecedor
+
+![Importar nota](imagens/nota.png)
+
+1. Peça ao fornecedor o arquivo **XML** da nota (NF-e). O PDF não serve.
+2. Em **Peças**, clique em **Importar nota** e escolha o arquivo.
+3. Confira cada linha. O sistema encontra a peça pelo código de barras ou pelo nome. Se errar, escolha outra ou **Cadastrar como peça nova**. Desmarque o que não vai para o estoque.
+4. Para as peças novas, informe a margem e clique em **Calcular preços**, ou digite os preços.
+5. Clique em **Dar entrada**.
+
+O custo já soma frete, IPI e substituição tributária. Se a nota tiver parcelas, um administrador pode lançá-las em **Contas a pagar** na mesma hora. A mesma nota não entra duas vezes.
+
+### Contar o estoque
+
+![Contagem de estoque](imagens/contagem.png)
+
+1. Em **Peças**, clique em **Contar**.
+2. Leia tudo o que há na prateleira. Cada leitura soma uma unidade, e a quantidade também pode ser digitada.
+3. Confira as diferenças e o valor delas. Nada mudou no estoque até aqui.
+4. Clique em **Ajustar o estoque**. Peças que não estão na lista ficam como estavam.
+
+A contagem fica guardada neste computador até ser concluída, então dá para parar e continuar depois. Se uma peça for vendida no meio, o sistema pede para contá-la de novo.
 
 ## Serviços prontos
 
@@ -264,10 +323,12 @@ Só para administradores. Escolha o período no alto da tela.
 
 | Quadro | Como é calculado |
 |---|---|
-| **Lucro do período** | Ordens entregues, taxas de diagnóstico e vendas, menos o custo das peças usadas e as despesas da loja |
-| **Dinheiro que entrou e saiu** | Tudo o que foi recebido, menos todas as despesas |
+| **Lucro do período** | Ordens entregues, taxas de diagnóstico e vendas, menos o custo das peças usadas, a taxa da maquininha e as despesas da loja |
+| **Dinheiro que entrou e saiu** | Tudo o que foi recebido, menos a taxa da maquininha e todas as despesas |
 
 Os dois números são diferentes de propósito. No lucro, a compra de peças não entra, porque a peça conta pelo custo quando é usada ou vendida. A retirada do dono também não, porque é uso do lucro. Já um sinal recebido hoje aparece no dinheiro que entrou, mas só vira lucro quando a ordem é entregue.
+
+A taxa da maquininha é gravada em cada recebimento com cartão. Mudar o percentual só vale para os próximos.
 
 O relatório também mostra recebimentos por forma, orçamentos aprovados e recusados, tempo médio até a entrega, garantias acionadas e, por técnico, as entregas e a comissão.
 
@@ -277,7 +338,7 @@ O relatório também mostra recebimentos por forma, orçamentos aprovados e recu
 
 Só para administradores. Cadastre cada pessoa com o próprio e-mail, para o histórico mostrar quem fez o quê. **Tirar acesso** encerra as sessões da pessoa na hora e mantém o histórico dela.
 
-**Comissão em %** é calculada sobre as ordens entregues em que a pessoa é a responsável. Em **Ajustes**, escolha se a base é o total da ordem ou só a mão de obra.
+**Comissão em %** é calculada sobre as ordens entregues em que a pessoa é a responsável. Em **Ajustes > Cobrança**, escolha se a base é o total da ordem ou só a mão de obra.
 
 - O valor é gravado na entrega. Mudar o percentual ou a base só vale para as próximas.
 - Ela conta na entrega, mesmo que o cliente ainda não tenha pago.
@@ -286,7 +347,7 @@ Só para administradores. Cadastre cada pessoa com o próprio e-mail, para o his
 
 ## Mensagens do WhatsApp
 
-Em **Ajustes > Mensagens do WhatsApp**, mude os textos do jeito da sua loja. As palavras entre chaves são trocadas pelos dados da ordem:
+Em **Ajustes > Mensagens**, mude os textos do jeito da sua loja. As palavras entre chaves são trocadas pelos dados da ordem:
 
 | Palavra | Vira |
 |---|---|
@@ -295,14 +356,27 @@ Em **Ajustes > Mensagens do WhatsApp**, mude os textos do jeito da sua loja. As 
 | `{ordem}` | Número da ordem |
 | `{aparelho}` | Marca e modelo |
 | `{valor}` | Valor em aberto. Só no texto de cobrança |
+| `{dias}` | Há quantos dias o aparelho está pronto. Só no texto de aparelho esquecido |
 
 Em **Link para avaliar a loja**, cole o endereço de avaliação do Google, que vai no fim da mensagem de pós-venda. Para desfazer uma mudança, use **Voltar ao texto original**.
+
+## Cor do sistema
+
+![Escolha da cor](imagens/aparencia.png)
+
+Em **Ajustes > Aparência**, escolha uma das cores prontas ou use a da sua marca em **Outra cor**. A tela muda na hora para você ver como fica, e só vale para todos depois de **Salvar cor**. A página do cliente usa a mesma cor.
+
+Se a cor for clara demais, o sistema usa um tom mais escuro dela, para os textos continuarem legíveis. A ordem impressa, a etiqueta e o QR Code continuam em preto e branco.
+
+## Registro de mudanças
+
+Em **Ajustes > Mudanças**, administradores veem quem mudou preços, custos, percentuais, estoque contado, acessos e ajustes, com o valor de antes e o de depois. Também ficam ali vendas e despesas canceladas, fechamentos de caixa e cadastros juntados. O registro começa na versão 0.5.0 e não pode ser apagado pelo sistema.
 
 ## Celulares e etiquetas
 
 Com o acesso ligado, os celulares da equipe abrem o sistema para tirar fotos, colher assinaturas e ler etiquetas.
 
-1. Em **Ajustes**, clique em **Ligar acesso**. Se o Windows perguntar, permita em redes privadas.
+1. Em **Ajustes > Celulares**, clique em **Ligar acesso**. Se o Windows perguntar, permita em redes privadas.
 2. Leia o QR Code que aparece com a câmera do celular, no mesmo Wi-Fi, e entre com seu e-mail e senha.
 3. No roteador, reserve o endereço deste computador. Se ele mudar, as etiquetas já impressas deixam de abrir.
 
@@ -335,6 +409,8 @@ A senha de um aparelho já entregue pode continuar nas cópias antigas até elas
 | "Estoque insuficiente" | Dê entrada da peça em Estoque ou retire-a do orçamento |
 | Não consigo registrar pagamento | O caixa de hoje foi fechado, o valor passa do saldo ou o orçamento ainda não foi salvo |
 | Esqueci a senha | Administrador: use o [código de recuperação](#guardar-o-código-de-recuperação). Técnico: peça uma senha nova a um administrador |
+| "Este telefone já está no cadastro" | Use o cadastro que aparece ou marque que é outra pessoa com o mesmo telefone |
+| A nota não é aceita | O arquivo precisa ser o XML da NF-e, não o PDF nem o de uma nota de serviço |
 | O leitor não faz nada | Clique no campo **Código de barras** antes de ler. Se o código aparecer mas nada acontecer, configure o leitor para teclar Enter no fim |
 | "Muitas tentativas" ao entrar | Aguarde 15 minutos |
 | Não consigo fazer a segunda cópia | Conecte o pendrive ou confira se a pasta ainda existe |

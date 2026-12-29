@@ -1,13 +1,14 @@
-import { Copy, ExternalLink, MessageCircle, Plus, Printer, QrCode, Trash2 } from 'lucide-react';
+import { Copy, ExternalLink, Plus, Printer, QrCode, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
-import { MANUAL_STATUSES, type ManualStatus, type OrderDetail, type Part, type Service, STATUS_LABEL, statusBlock, totalCents } from '../../shared/domain.ts';
+import { MANUAL_STATUSES, type ManualStatus, type OrderDetail, type Part, type Service, type Status, STATUS_LABEL, statusBlock, totalCents } from '../../shared/domain.ts';
 import type { MessageKind } from '../../shared/messages.ts';
 import { useSession } from '../App.tsx';
-import { api, centsToInput, deviceName, feeText, formatDate, formatDateTime, formValues, isLate, isLocalUrl, money, orderMessage, osNumber, parseMoney, readMoney, today, trackingUrl, useAction, useGet, whatsappUrl } from '../lib.ts';
-import { Alert, Area, Field, Loading, StatusBadge, Tag } from '../ui.tsx';
+import { api, centsToInput, deviceName, feeText, formatDate, formatDateTime, formValues, isLate, isLocalUrl, money, osNumber, parseMoney, readMoney, toast, today, trackingUrl, useAction, useGet } from '../lib.ts';
+import { Alert, Area, Field, Loading, StatusBadge, Steps, Tag, WhatsApp } from '../ui.tsx';
 import { OrderChecklist } from './Checklist.tsx';
 import { DeviceFields } from './DeviceFields.tsx';
+import { DeviceHistory } from './DeviceHistory.tsx';
 import { balanceOf, Payments } from './Payments.tsx';
 import { OrderPhotos } from './Photos.tsx';
 import { OrderSignatures } from './Sign.tsx';
@@ -31,21 +32,30 @@ export function Order() {
       <div className="columns" key={order.id}>
         <div className="stack">
           <Progress {...props} />
-          <Warranty order={order} />
           <Quote key={`${order.quoteVersion}-${order.quoteStatus}`} {...props} />
           <Fee {...props} />
           <Payments {...props} />
-          <OrderUnlock {...props} />
           <OrderChecklist {...props} />
           <OrderSignatures order={order} />
           <OrderPhotos {...props} />
-          <Device {...props} />
         </div>
-        <div className="stack"><CustomerCard order={order} /><History {...props} /></div>
+        <div className="stack"><CustomerCard {...props} /><Device {...props} /><OrderUnlock {...props} /><Warranty order={order} />
+          {order.serial && <DeviceHistory serial={order.serial} except={order.id} />}<History {...props} /></div>
       </div>
     </>
   );
 }
+
+/** O passo que normalmente vem depois. Ganha destaque para ninguém procurar entre os botões. */
+const NEXT: Partial<Record<Status, { to: ManualStatus; label: string; text: string }>> = {
+  received: { to: 'diagnosing', label: 'Iniciar análise', text: 'O aparelho aguarda a análise do técnico.' },
+  approved: { to: 'repairing', label: 'Iniciar conserto', text: 'O cliente aprovou o orçamento.' },
+  rejected: { to: 'ready', label: 'Marcar como pronto', text: 'O cliente recusou. Remonte o aparelho para a retirada.' },
+  waiting_part: { to: 'repairing', label: 'A peça chegou', text: 'Quando a peça chegar, siga com o conserto.' },
+  repairing: { to: 'ready', label: 'Marcar como pronto', text: 'Conserto em andamento.' },
+  ready: { to: 'delivered', label: 'Registrar entrega', text: 'O aparelho aguarda a retirada.' },
+};
+const WAITING: Partial<Record<Status, string>> = { diagnosing: 'Monte o orçamento abaixo e libere para o cliente aprovar.', awaiting_approval: 'Aguardando o cliente responder ao orçamento. As outras etapas liberam depois da resposta.' };
 
 function Progress({ order, onChange }: Props) {
   const { busy, error, run } = useAction();
@@ -54,12 +64,15 @@ function Progress({ order, onChange }: Props) {
     if (status === 'canceled' && !confirm('Cancelar esta ordem? Peças já retiradas voltam ao estoque.')) return;
     const balance = balanceOf(order);
     if (status === 'delivered' && balance > 0 && !confirm(`Ainda falta receber ${money(balance)}. Entregar mesmo assim?`)) return;
-    void run(async () => onChange(await api('POST', `/orders/${order.id}/status`, { status })));
+    void run(async () => onChange(await api('POST', `/orders/${order.id}/status`, { status })), status === 'canceled' ? 'Ordem cancelada' : `Situação: ${STATUS_LABEL[status]}`);
   };
+  const next = NEXT[order.status];
+  const others = MANUAL_STATUSES.filter((s) => s !== order.status && s !== next?.to && !statusBlock(order.quoteStatus, s));
   const [waiting, setWaiting] = useState(false);
   return (
     <section className="card stack">
       <div className="split"><h2>Situação</h2><StatusBadge status={order.status} /></div>
+      <Steps status={order.status} />
       {order.dueDate && <p className={isLate(order) ? 'late' : 'muted'}>Previsão: {formatDate(order.dueDate)}{isLate(order) && ', atrasada'}</p>}
       {order.partWait && !waiting && <div className="note split"><div><strong>{order.partWait.description || 'Peça não informada'}</strong>
         <span className="block">{[order.partWait.supplier, order.partWait.eta ? `${order.partWait.eta < today() ? 'deveria ter chegado em' : 'chega em'} ${formatDate(order.partWait.eta)}` : 'sem previsão de chegada'].filter(Boolean).join(', ')}</span></div>
@@ -77,11 +90,12 @@ function Progress({ order, onChange }: Props) {
         </div>
         <p className="muted">O cliente vê que a ordem aguarda uma peça. Estes detalhes ficam só para a equipe.</p>
         <div className="actions"><button className="btn primary" disabled={busy}>Salvar</button><button type="button" className="btn" onClick={() => setWaiting(false)}>Descartar</button></div>
-      </form> : <div className="actions">
-        {MANUAL_STATUSES.filter((s) => s !== order.status && !statusBlock(order.quoteStatus, s)).map((s) => (
-          <button key={s} className={s === 'canceled' ? 'btn danger' : 'btn'} disabled={busy} onClick={() => (s === 'waiting_part' ? setWaiting(true) : set(s))}>{s === 'canceled' ? 'Cancelar ordem' : STATUS_LABEL[s]}</button>
-        ))}
-      </div>}
+      </form> : <>
+        {(next || WAITING[order.status]) && <div className="next"><p>{next?.text ?? WAITING[order.status]}</p>{next && <button className="btn primary" disabled={busy} onClick={() => set(next.to)}>{next.label}</button>}</div>}
+        {others.length > 0 && <div className="actions"><span className="muted">Mudar para:</span>{others.map((s) => (
+          <button key={s} className={s === 'canceled' ? 'btn quiet danger' : 'btn'} disabled={busy} onClick={() => (s === 'waiting_part' ? setWaiting(true) : set(s))}>{s === 'canceled' ? 'Cancelar ordem' : STATUS_LABEL[s]}</button>
+        ))}</div>}
+      </>}
       <div className="field half"><label htmlFor="technician">Responsável</label>
         <select id="technician" value={order.technicianId ?? ''} disabled={busy || !team.data} onChange={(e) => {
           const technicianId = e.target.value ? Number(e.target.value) : null;
@@ -90,7 +104,6 @@ function Progress({ order, onChange }: Props) {
           {team.data?.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
           {team.data && order.technicianId && !team.data.some((t) => t.id === order.technicianId) && <option value={order.technicianId}>Funcionário sem acesso</option>}
         </select></div>
-      {order.quoteStatus === 'sent' && <p className="muted">As outras etapas liberam quando o cliente responder ao orçamento.</p>}
       <Alert error={error} />
     </section>
   );
@@ -132,10 +145,9 @@ function Quote({ order, onChange }: Props) {
   const [rows, setRows] = useState<Draft[]>(() => order.items.length
     ? order.items.map((i) => ({ key: nextKey++, kind: i.kind, description: i.description, quantity: String(i.quantity), price: centsToInput(i.unitCents), partId: i.partId }))
     : [blank()]);
-  const [saved, setSaved] = useState(false);
   const parts = useGet<Part[]>('/parts');
   const services = useGet<Service[]>('/services');
-  const add = (...drafts: Omit<Draft, 'key'>[]) => { setSaved(false); setRows((all) => [...all.filter((r) => r.description.trim() || r.price.trim()), ...drafts.map((d) => ({ ...d, key: nextKey++ }))]); };
+  const add = (...drafts: Omit<Draft, 'key'>[]) => { setRows((all) => [...all.filter((r) => r.description.trim() || r.price.trim()), ...drafts.map((d) => ({ ...d, key: nextKey++ }))]); };
   const partDraft = (p: Part) => ({ kind: 'part' as const, description: p.name, quantity: '1', price: centsToInput(p.priceCents), partId: p.id });
   const act = (action: string) => run(async () => onChange(await api('POST', `/orders/${order.id}/quote`, { action })));
 
@@ -153,7 +165,7 @@ function Quote({ order, onChange }: Props) {
     </section>
   );
 
-  const change = (key: number, patch: Partial<Draft>) => { setSaved(false); setRows((all) => all.map((r) => (r.key === key ? { ...r, ...patch } : r))); };
+  const change = (key: number, patch: Partial<Draft>) => { setRows((all) => all.map((r) => (r.key === key ? { ...r, ...patch } : r))); };
   const filled = rows.filter((r) => r.description.trim() || r.price.trim());
   const valid = (r: Draft) => r.description.trim() !== '' && /^[1-9]\d{0,3}$/.test(r.quantity) && parseMoney(r.price) !== null;
   const items = filled.filter(valid).map((r) => ({ kind: r.kind, description: r.description, quantity: Number(r.quantity), unitCents: parseMoney(r.price)!, partId: r.partId }));
@@ -170,7 +182,7 @@ function Quote({ order, onChange }: Props) {
             <input aria-label="Descrição" placeholder="Descrição" maxLength={200} value={r.description} onChange={(e) => change(r.key, { description: e.target.value })} />
             <input aria-label="Quantidade" inputMode="numeric" value={r.quantity} onChange={(e) => change(r.key, { quantity: e.target.value })} />
             <input aria-label="Valor unitário em reais" inputMode="decimal" placeholder="0,00" value={r.price} onChange={(e) => change(r.key, { price: e.target.value })} />
-            <button className="icon-btn" aria-label={`Remover item ${i + 1}`} onClick={() => { setSaved(false); setRows((all) => all.filter((x) => x.key !== r.key)); }}><Trash2 aria-hidden /></button>
+            <button className="icon-btn" aria-label={`Remover item ${i + 1}`} onClick={() => { setRows((all) => all.filter((x) => x.key !== r.key)); }}><Trash2 aria-hidden /></button>
           </div>
         ))}
       </div>
@@ -191,9 +203,8 @@ function Quote({ order, onChange }: Props) {
         <strong className="total">{money(totalCents(items))}</strong></div>
       {!complete && <p className="muted">Preencha descrição, quantidade e valor de cada item para salvar.</p>}
       <div className="actions">
-        <button className="btn primary" disabled={busy || !complete || !items.length} onClick={() => run(async () => { await save(); onChange(await api('POST', `/orders/${order.id}/quote`, { action: 'send' })); })}>Liberar para aprovação</button>
-        <button className="btn" disabled={busy || !complete} onClick={() => run(async () => { onChange(await save()); setSaved(true); })}>Salvar rascunho</button>
-        <span className="muted" role="status">{saved && 'Rascunho salvo'}</span>
+        <button className="btn primary" disabled={busy || !complete || !items.length} onClick={() => run(async () => { await save(); onChange(await api('POST', `/orders/${order.id}/quote`, { action: 'send' })); }, 'Orçamento liberado para o cliente')}>Liberar para aprovação</button>
+        <button className="btn" disabled={busy || !complete} onClick={() => run(async () => { onChange(await save()); }, 'Rascunho salvo')}>Salvar rascunho</button>
       </div>
       <Alert error={error} />
     </section>
@@ -250,7 +261,7 @@ function Device({ order, onChange }: Props) {
     <form className="card stack" onSubmit={(e) => {
       e.preventDefault();
       const values = formValues(e.currentTarget);
-      void run(async () => { onChange(await api('PUT', `/orders/${order.id}`, { ...values, dueDate: values.dueDate || null })); setEditing(false); });
+      void run(async () => { onChange(await api('PUT', `/orders/${order.id}`, { ...values, dueDate: values.dueDate || null })); setEditing(false); }, 'Alterações salvas');
     }}>
       <h2>Aparelho e diagnóstico</h2>
       <Area label="Diagnóstico" name="diagnosis" maxLength={2000} defaultValue={order.diagnosis} hint="O cliente vê este texto junto com o orçamento" error={error} />
@@ -261,15 +272,13 @@ function Device({ order, onChange }: Props) {
   );
 }
 
-function CustomerCard({ order }: { order: OrderDetail }) {
+function CustomerCard({ order, onChange }: Props) {
   const { shop } = useSession();
-  const [copied, setCopied] = useState('');
+  const [manual, setManual] = useState('');
   const url = trackingUrl(shop, order.token);
   const balance = balanceOf(order);
-  const contact = (label: string, kind?: MessageKind) => (
-    <a key={label} className={kind === 'review' && balance > 0 ? 'btn' : 'btn primary'} target="_blank" rel="noreferrer"
-      href={whatsappUrl(order.customer.phone, orderMessage(shop, { ...order, customerName: order.customer.name }, kind, balance))}><MessageCircle aria-hidden />{label}</a>
-  );
+  const contact = (label: string, kind?: MessageKind) => <WhatsApp key={label} shop={shop} order={{ ...order, customerName: order.customer.name, customerPhone: order.customer.phone }} label={label}
+    {...(kind && { kind })} cents={balance} primary={!(kind === 'review' && balance > 0)} onSent={onChange} />;
   const served = order.status === 'delivered' && order.quoteStatus !== 'rejected';
   return (
     <section className="card stack">
@@ -278,11 +287,11 @@ function CustomerCard({ order }: { order: OrderDetail }) {
       <div className="actions">
         {order.status === 'delivered' && balance > 0 && contact('Cobrar no WhatsApp', 'debt')}
         {served ? contact('Pedir avaliação', 'review') : !(order.status === 'delivered' && balance > 0) && contact('Avisar no WhatsApp')}
-        <button className="btn" onClick={async () => { try { await navigator.clipboard.writeText(url); setCopied('Link copiado'); } catch { setCopied(url); } }}><Copy aria-hidden />Copiar link</button>
+        <button className="btn" onClick={async () => { try { await navigator.clipboard.writeText(url); toast('Link copiado'); } catch { setManual(url); } }}><Copy aria-hidden />Copiar link</button>
         <a className="btn" href={`/acompanhar/${order.token}`} target="_blank" rel="noreferrer"><ExternalLink aria-hidden />Ver como cliente</a>
       </div>
-      <span className="muted wrap" role="status">{copied}</span>
-      {isLocalUrl(url) && <p className="note">O link ainda não abre fora da loja. A mensagem do WhatsApp vai sem ele. Para o cliente acessar de casa, publique o sistema e informe o endereço em Ajustes.</p>}
+      {manual && <span className="muted wrap" role="status">{manual}</span>}
+      {isLocalUrl(url) && <p className="note">O link ainda não abre fora da loja. A mensagem do WhatsApp vai sem ele. Para o cliente acessar de casa, publique o sistema e informe o endereço em Ajustes, Loja.</p>}
     </section>
   );
 }
@@ -296,7 +305,7 @@ function History({ order, onChange }: Props) {
         e.preventDefault();
         const form = e.currentTarget;
         const { message, public: visible } = formValues(form);
-        void run(async () => { onChange(await api('POST', `/orders/${order.id}/notes`, { message, public: visible === 'on' })); form.reset(); });
+        void run(async () => { onChange(await api('POST', `/orders/${order.id}/notes`, { message, public: visible === 'on' })); form.reset(); }, 'Anotação salva');
       }}>
         <Area label="Nova anotação" name="message" rows={2} required maxLength={1000} error={error} />
         <div className="split"><label className="check"><input type="checkbox" name="public" />Mostrar ao cliente</label><button className="btn" disabled={busy}>Anotar</button></div>

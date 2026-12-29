@@ -1,7 +1,8 @@
+import { Plus, Wrench } from 'lucide-react';
 import { useState } from 'react';
 import { money, type Part, type Service } from '../../shared/domain.ts';
 import { api, centsToInput, formValues, readMoney, useAction, useGet } from '../lib.ts';
-import { Alert, Field, Loading } from '../ui.tsx';
+import { Alert, Empty, Field, Loading, PageHead } from '../ui.tsx';
 
 export function Services() {
   const { data, error, reload } = useGet<Service[]>('/services');
@@ -10,14 +11,14 @@ export function Services() {
   const saved = async () => { await reload(); setOpen(null); };
   return (
     <>
-      <div className="page-head"><div><h1>Serviços</h1><p className="muted">Serviços com preço pronto, para montar o orçamento mais rápido.</p></div>{open !== 'new' && <button className="btn primary" onClick={() => setOpen('new')}>Cadastrar serviço</button>}</div>
+      <PageHead title="Serviços" subtitle="Serviços com preço pronto, para montar o orçamento mais rápido.">{open !== 'new' && <button className="btn primary" onClick={() => setOpen('new')}><Plus aria-hidden />Cadastrar serviço</button>}</PageHead>
       {open === 'new' && <section className="card"><ServiceForm parts={parts.data ?? []} onClose={() => setOpen(null)} onSaved={saved} /></section>}
       {!data ? <Loading error={error} retry={reload} /> : data.length ? <ul className="card team">{data.map((s) => (
         <li key={s.id}>{open === s.id ? <ServiceForm service={s} parts={parts.data ?? []} onClose={() => setOpen(null)} onSaved={saved} /> : <>
           <div><strong>{s.name}</strong><small>{s.partName ? `Inclui a peça ${s.partName}` : 'Sem peça'}</small></div>
           {!s.active && <span className="status">Fora de uso</span>}<strong>{money(s.priceCents)}</strong>
           <button className="btn" onClick={() => setOpen(s.id)} aria-label={`Editar ${s.name}`}>Editar</button></>}</li>
-      ))}</ul> : open !== 'new' && <div className="empty"><p>Cadastre o que você mais faz, como “Troca de tela iPhone 13”.</p></div>}
+      ))}</ul> : open !== 'new' && <Empty icon={<Wrench />}><p>Cadastre o que você mais faz, como “Troca de tela iPhone 13”.</p></Empty>}
     </>
   );
 }
@@ -29,7 +30,7 @@ function ServiceForm({ service, parts, onClose, onSaved }: { service?: Service; 
     const values = formValues(form);
     await api(service ? 'PUT' : 'POST', service ? `/services/${service.id}` : '/services', { name: values.name, priceCents: readMoney(values, 'priceCents'), partId: partId ? Number(partId) : null, active });
     await onSaved();
-  });
+  }, 'Serviço salvo');
   return (
     <form className="stack edit" onSubmit={(e) => { e.preventDefault(); void save(e.currentTarget, service?.active ?? true); }}>
       {!service && <h2>Novo serviço</h2>}

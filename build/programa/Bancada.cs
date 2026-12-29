@@ -73,7 +73,7 @@ class MainWindow : Form
         this.show = show; this.shown = shown;
         Text = "Bancada";
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
-        BackColor = Color.FromArgb(8, 71, 56);
+        BackColor = Color.FromArgb(32, 39, 42);
         MinimumSize = new Size(480, 480);
         Controls.Add(web); Controls.Add(opening);
         StartPosition = FormStartPosition.Manual;

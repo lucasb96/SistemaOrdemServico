@@ -14,7 +14,7 @@ export function client(app: ReturnType<typeof createApp>) {
   };
 }
 export const admin = { name: 'Ana', email: 'ana@loja.com', password: 'senha-forte', shopName: 'Loja' };
-export const order = { deviceType: 'Celular', brand: 'Acme', model: 'X', serial: 'SN-SECRETO', reportedIssue: 'Não liga', customer: { name: 'Bia Souza', phone: '(11) 95555-0100' } };
+export const order = { deviceType: 'Celular', brand: 'Acme', model: 'X', serial: 'SN-SECRETO', reportedIssue: 'Não liga', customer: { name: 'Bia Souza', phone: '(11) 95555-0100' }, samePhone: true };
 export const items = [{ kind: 'part', description: 'Tela', quantity: 2, unitCents: 1050 }];
 
 export async function setup() {

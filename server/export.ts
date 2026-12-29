@@ -22,43 +22,43 @@ export function registerExportRoutes(api: Hono<{ Variables: { user: User } }>, d
     return {
       name: 'Resumo', header: [`${shop().name}, de ${br(from)} a ${br(to)}`, 'Valor'], widths: [48, 16], rows: [
         ['Ordens entregues', money(r.billedCents)], ['Taxas de diagnóstico', money(r.feesCents)], ['Vendas de balcão', money(r.salesCents)],
-        ['Custo das peças usadas e vendidas', money(-r.partsCostCents - r.salesCostCents)],
+        ['Custo das peças usadas e vendidas', money(-r.partsCostCents - r.salesCostCents)], ['Taxa da maquininha', money(-r.cardFeesCents)],
         ...EXPENSE_KINDS.filter(countsAsCost).map((k): Cell[] => [EXPENSE_LABEL[k], money(-t.expense(k))]),
         [t.profit < 0 ? 'Prejuízo' : 'Lucro', money(t.profit)], [],
         ...METHODS.map((m): Cell[] => [`Recebido em ${METHOD_LABEL[m]}`, money(r.received.find((x) => x.method === m)?.cents ?? 0)]),
-        ['Total recebido', money(t.received)], ['Total de despesas', money(t.balance - t.received)], ['Saldo', money(t.balance)],
+        ['Total recebido', money(t.received)], ['Taxa da maquininha', money(-r.cardFeesCents)], ['Total de despesas', money(t.balance - t.received + r.cardFeesCents)], ['Saldo', money(t.balance)],
         ...(r.technicians.some((x) => x.commissionCents) ? [[], ...r.technicians.filter((x) => x.commissionCents).map((x): Cell[] => [`Comissão de ${x.name}`, money(x.commissionCents)])] : []),
       ],
     };
   }
 
   function cash(from: string, to: string): Sheet {
-    const payments = all<{ day: string; at: string; id: number; kind: string; method: Method; cents: number; customer: string; author: string }>(
-      `SELECT p.day, p.created_at at, p.order_id id, p.kind, p.method, p.amount_cents cents, c.name customer, u.name author
+    const payments = all<{ day: string; at: string; id: number; kind: string; method: Method; cents: number; fee: number; customer: string; author: string }>(
+      `SELECT p.day, p.created_at at, p.order_id id, p.kind, p.method, p.amount_cents cents, p.fee_cents fee, c.name customer, u.name author
        FROM payments p JOIN orders o ON o.id = p.order_id JOIN customers c ON c.id = o.customer_id JOIN users u ON u.id = p.user_id
        WHERE p.voided_at IS NULL AND p.day BETWEEN ? AND ?`, from, to);
-    const sales = all<{ day: string; at: string; id: number; method: Method; cents: number; author: string }>(
-      `SELECT s.day, s.created_at at, s.id, s.method, SUM(i.quantity * i.unit_cents) cents, u.name author
-       FROM sales s JOIN sale_items i ON i.sale_id = s.id JOIN users u ON u.id = s.user_id WHERE s.voided_at IS NULL AND s.day BETWEEN ? AND ? GROUP BY s.id`, from, to);
+    const sales = all<{ day: string; at: string; id: number; method: Method; cents: number; fee: number; author: string }>(
+      `SELECT s.day, s.created_at at, s.id, p.method, p.amount_cents cents, p.fee_cents fee, u.name author
+       FROM sales s JOIN sale_payments p ON p.sale_id = s.id JOIN users u ON u.id = s.user_id WHERE s.voided_at IS NULL AND s.day BETWEEN ? AND ?`, from, to);
     const expenses = all<Pick<Expense, 'day' | 'kind' | 'description' | 'method' | 'author'> & { at: string; cents: number }>(
       `SELECT e.day, e.created_at at, e.kind, e.description, e.method, e.amount_cents cents, u.name author
        FROM expenses e JOIN users u ON u.id = e.user_id WHERE e.voided_at IS NULL AND e.day BETWEEN ? AND ?`, from, to);
-    const row = (day: string, type: string, detail: string, method: Method, received: number | null, spent: number | null, author: string): Cell[] =>
-      [date(day), type, detail, METHOD_LABEL[method], received === null ? null : money(received), spent === null ? null : money(spent), author];
+    const row = (day: string, type: string, detail: string, method: Method, received: number | null, spent: number | null, author: string, fee = 0): Cell[] =>
+      [date(day), type, detail, METHOD_LABEL[method], received === null ? null : money(received), spent === null ? null : money(spent), fee ? money(fee) : null, author];
     const entries = [
-      ...payments.map((p) => ({ ...p, cells: row(p.day, p.kind === 'refund' ? 'Devolução' : 'Pagamento', `Ordem ${osNumber(p.id)}, ${p.customer}`, p.method, p.kind === 'refund' ? null : p.cents, p.kind === 'refund' ? p.cents : null, p.author) })),
-      ...sales.map((s) => ({ ...s, cells: row(s.day, 'Venda de balcão', `Venda ${s.id}`, s.method, s.cents, null, s.author) })),
+      ...payments.map((p) => ({ ...p, cells: row(p.day, p.kind === 'refund' ? 'Devolução' : 'Pagamento', `Ordem ${osNumber(p.id)}, ${p.customer}`, p.method, p.kind === 'refund' ? null : p.cents, p.kind === 'refund' ? p.cents : null, p.author, p.fee) })),
+      ...sales.map((s) => ({ ...s, cells: row(s.day, 'Venda de balcão', `Venda ${s.id}`, s.method, s.cents, null, s.author, s.fee) })),
       ...expenses.map((e) => ({ ...e, cells: row(e.day, EXPENSE_LABEL[e.kind], e.description, e.method, null, e.cents, e.author) })),
     ].sort((a, b) => (a.day === b.day ? a.at.localeCompare(b.at) : a.day.localeCompare(b.day)));
-    return { name: 'Caixa', header: ['Dia', 'Tipo', 'Descrição', 'Forma', 'Entrou', 'Saiu', 'Registrado por'], widths: [12, 22, 40, 12, 14, 14, 24], rows: entries.map((e) => e.cells) };
+    return { name: 'Caixa', header: ['Dia', 'Tipo', 'Descrição', 'Forma', 'Entrou', 'Saiu', 'Taxa do cartão', 'Registrado por'], widths: [12, 22, 40, 12, 14, 14, 15, 24], rows: entries.map((e) => e.cells) };
   }
 
   const sales = (from: string, to: string): Sheet => ({
     name: 'Vendas', header: ['Dia', 'Venda', 'Produto', 'Quantidade', 'Valor unitário', 'Total', 'Custo', 'Forma'], widths: [12, 9, 40, 12, 15, 14, 14, 12],
-    rows: all<{ day: string; id: number; description: string; quantity: number; unit: number; cost: number; method: Method }>(
-      `SELECT s.day, s.id, i.description, i.quantity, i.unit_cents unit, i.cost_cents cost, s.method FROM sales s JOIN sale_items i ON i.sale_id = s.id
+    rows: all<{ day: string; id: number; description: string; quantity: number; unit: number; cost: number; methods: string }>(
+      `SELECT s.day, s.id, i.description, i.quantity, i.unit_cents unit, i.cost_cents cost, (SELECT group_concat(method) FROM sale_payments WHERE sale_id = s.id) methods FROM sales s JOIN sale_items i ON i.sale_id = s.id
        WHERE s.voided_at IS NULL AND s.day BETWEEN ? AND ? ORDER BY s.id, i.id`, from, to)
-      .map((i) => [date(i.day), i.id, i.description, i.quantity, money(i.unit), money(i.quantity * i.unit), money(i.quantity * i.cost), METHOD_LABEL[i.method]]),
+      .map((i) => [date(i.day), i.id, i.description, i.quantity, money(i.unit), money(i.quantity * i.unit), money(i.quantity * i.cost), i.methods.split(',').map((m) => METHOD_LABEL[m as Method]).join(' e ')]),
   });
 
   const orders = (from: string, to: string): Sheet => ({

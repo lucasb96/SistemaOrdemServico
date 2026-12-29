@@ -198,7 +198,7 @@ test('planilha traz o caixa do período sem os estornos e é só do administrado
   const pay = (amountCents: number) => staff('POST', `/orders/${id}/payments`, { kind: 'payment', method: 'pix', amountCents });
   await pay(1111); await pay(2222);
   await staff('POST', `/orders/${id}/payments/1/void`);
-  await staff('POST', '/sales', { method: 'cash', items: [{ description: '=1+1 <Capa> & "cia"', quantity: 2, unitCents: 1500 }] });
+  await staff('POST', '/sales', { payments: [{ method: 'cash', amountCents: 3000 }], items: [{ description: '=1+1 <Capa> & "cia"', quantity: 2, unitCents: 1500 }] });
   await staff('POST', `/admin/cash/${today}/expenses`, { kind: 'bills', description: 'Luz', method: 'cash', amountCents: 700 });
   await status(staff, id, 'delivered');
   const { headers } = await app.request('/api/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: admin.email, password: admin.password }) });

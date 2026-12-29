@@ -1,6 +1,8 @@
-import { type InputHTMLAttributes, type ReactNode, type TextareaHTMLAttributes, useId } from 'react';
-import { STATUS_LABEL, type Status } from '../shared/domain.ts';
-import { type ApiError, osNumber } from './lib.ts';
+import { Check, CheckCircle2, MessageCircle } from 'lucide-react';
+import { type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes, useEffect, useId, useState } from 'react';
+import { METHOD_LABEL, METHODS, type OrderDetail, type Shop, STATUS_LABEL, type Status } from '../shared/domain.ts';
+import type { MessageKind } from '../shared/messages.ts';
+import { api, type ApiError, KIND_OF, orderMessage, osNumber, whatsappUrl } from './lib.ts';
 
 type FieldProps = { label: string; name: string; error?: ApiError | null; errorKey?: string; hint?: string };
 
@@ -46,3 +48,46 @@ export function Loading({ error, retry }: { error?: ApiError | undefined; retry?
   if (!error) return <p className="muted pad" role="status">Carregando…</p>;
   return <div className="empty"><p role="alert">{error.message}</p>{retry && <button className="btn" onClick={retry}>Tentar de novo</button>}</div>;
 }
+
+/** Avisos de que deu certo. Somem sozinhos; erros continuam ao lado do que falhou. */
+export function Toaster() {
+  const [message, setMessage] = useState<{ id: number; text: string } | null>(null);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout>;
+    const show = (e: Event) => {
+      clearTimeout(timer);
+      setMessage({ id: Date.now(), text: (e as CustomEvent<string>).detail });
+      timer = setTimeout(() => setMessage(null), 4000);
+    };
+    window.addEventListener('toast', show);
+    return () => { clearTimeout(timer); window.removeEventListener('toast', show); };
+  }, []);
+  return <div className="toaster no-print" role="status">{message && <p key={message.id} className="toast"><CheckCircle2 aria-hidden />{message.text}</p>}</div>;
+}
+
+export const PageHead = ({ title, subtitle, children }: { title: ReactNode; subtitle?: ReactNode; children?: ReactNode }) => (
+  <div className="page-head"><div><h1>{title}</h1>{subtitle && <p className="muted">{subtitle}</p>}</div>{children && <div className="actions">{children}</div>}</div>
+);
+export const Empty = ({ icon, children }: { icon: ReactNode; children: ReactNode }) => <div className="empty"><span className="empty-icon" aria-hidden>{icon}</span>{children}</div>;
+export const MethodSelect = ({ id, ...props }: { id: string } & Omit<SelectHTMLAttributes<HTMLSelectElement>, 'id'>) => (
+  <select id={id} {...props}>{METHODS.map((m) => <option key={m} value={m}>{METHOD_LABEL[m]}</option>)}</select>
+);
+
+const STEPS = ['Recebido', 'Em análise', 'Orçamento', 'Conserto', 'Pronto', 'Entregue'];
+const STEP_OF: Record<Status, number> = { received: 0, diagnosing: 1, awaiting_approval: 2, approved: 2, rejected: 2, waiting_part: 3, repairing: 3, ready: 4, delivered: 5, canceled: -1 };
+/** Caminho da ordem, igual para a equipe e para o cliente. */
+export function Steps({ status }: { status: Status }) {
+  const step = STEP_OF[status];
+  if (step < 0) return null;
+  return <ol className="steps">{STEPS.map((label, i) => (
+    <li key={label} className={i < step || step === 5 ? 'done' : i === step ? 'now' : ''} aria-current={i === step ? 'step' : undefined}>
+      <span aria-hidden>{(i < step || step === 5) && <Check />}</span>{label}</li>
+  ))}</ol>;
+}
+
+interface Contact { shop: Shop; order: Parameters<typeof orderMessage>[1] & { customerPhone: string }; kind?: MessageKind; cents?: number; days?: number; label: string; name?: string; primary?: boolean; onSent?: (order: OrderDetail) => void }
+/** Abre a conversa com a mensagem pronta e anota no histórico da ordem que ela foi aberta. */
+export const WhatsApp = ({ shop, order, kind = KIND_OF[order.status] ?? 'update', cents, days, label, name, primary, onSent }: Contact) => (
+  <a className={primary ? 'btn primary' : 'btn'} target="_blank" rel="noreferrer" aria-label={name} href={whatsappUrl(order.customerPhone, orderMessage(shop, order, kind, cents, days))}
+    onClick={() => void api<OrderDetail>('POST', `/orders/${order.id}/notices`, { kind }).then(onSent, () => undefined)}><MessageCircle aria-hidden />{label}</a>
+);

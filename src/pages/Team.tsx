@@ -1,8 +1,9 @@
+import { Plus } from 'lucide-react';
 import { useState } from 'react';
 import type { User } from '../../shared/domain.ts';
 import { useSession } from '../App.tsx';
 import { api, type ApiError, formValues, percentToInput, readPercent, useAction, useGet } from '../lib.ts';
-import { Alert, Field, Loading } from '../ui.tsx';
+import { Alert, Field, Loading, PageHead } from '../ui.tsx';
 
 const Role = ({ value = 'technician', id }: { value?: User['role']; id: string }) => (
   <div className="field"><label htmlFor={id}>Acesso</label>
@@ -22,7 +23,7 @@ export function Team() {
   if (user.role !== 'admin') return <div className="empty"><p>Só administradores podem ver os funcionários.</p></div>;
   return (
     <>
-      <div className="page-head"><h1>Funcionários</h1>{!adding && <button className="btn primary" onClick={() => setAdding(true)}>Cadastrar funcionário</button>}</div>
+      <PageHead title="Funcionários" subtitle="Quem entra no sistema e a comissão de cada um.">{!adding && <button className="btn primary" onClick={() => setAdding(true)}><Plus aria-hidden />Cadastrar funcionário</button>}</PageHead>
       {adding && <AddForm onClose={() => setAdding(false)} onSaved={async () => { await reload(); setAdding(false); }} />}
       {!data ? <Loading error={error} retry={reload} /> : <ul className="card team">{data.map((u) => (
         <li key={u.id}>{editing === u.id ? <EditForm target={u} onClose={() => setEditing(null)} onSaved={reload} /> : <>
@@ -37,7 +38,7 @@ export function Team() {
 function AddForm({ onClose, onSaved }: { onClose: () => void; onSaved: () => Promise<void> }) {
   const { busy, error, run } = useAction();
   return (
-    <form className="card stack" onSubmit={(e) => { e.preventDefault(); const form = e.currentTarget; void run(async () => { await api('POST', '/admin/users', readUser(form)); await onSaved(); }); }}>
+    <form className="card stack" onSubmit={(e) => { e.preventDefault(); const form = e.currentTarget; void run(async () => { await api('POST', '/admin/users', readUser(form)); await onSaved(); }, 'Funcionário cadastrado'); }}>
       <h2>Novo funcionário</h2>
       <div className="grid">
         <Field label="Nome" name="name" required maxLength={120} autoComplete="off" error={error} />
@@ -57,14 +58,13 @@ function EditForm({ target, onClose, onSaved }: { target: User; onClose: () => v
   const self = target.id === user.id;
   const { busy, error, run } = useAction();
   const reset = useAction();
-  const [resetDone, setResetDone] = useState(false);
   const save = (read: () => Partial<User>) => run(async () => {
     const patch = read();
     await api('PUT', `/admin/users/${target.id}`, { name: target.name, email: target.email, role: target.role, active: target.active, ...patch });
     await onSaved();
     if (self) await reloadSession();
     onClose();
-  });
+  }, 'Alterações salvas');
   return (
     <div className="stack edit">
       <form className="stack" onSubmit={(e) => { e.preventDefault(); const form = e.currentTarget; void save(() => readUser(form)); }}>
@@ -83,12 +83,10 @@ function EditForm({ target, onClose, onSaved }: { target: User; onClose: () => v
           e.preventDefault();
           const form = e.currentTarget;
           const values = formValues(form);
-          setResetDone(false);
-          void reset.run(async () => { await api('PUT', `/admin/users/${target.id}/password`, values); form.reset(); setResetDone(true); });
+          void reset.run(async () => { await api('PUT', `/admin/users/${target.id}/password`, values); form.reset(); }, 'Senha redefinida. A pessoa precisa entrar de novo');
         }}>
           <Field label="Definir nova senha" name="password" type="password" required minLength={8} autoComplete="new-password" error={reset.error} />
           <button className="btn end" disabled={reset.busy}>Redefinir</button>
-          <span className="muted" role="status">{resetDone && 'Senha redefinida. A pessoa precisa entrar de novo.'}</span>
         </form>
       )}
     </div>

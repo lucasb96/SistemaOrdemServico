@@ -1,6 +1,6 @@
 # Documentação técnica do Bancada
 
-Para quem vai manter, adaptar ou avaliar o código. Vale para a versão 0.4.0. O uso das telas está no [manual](manual.md).
+Para quem vai manter, adaptar ou avaliar o código. Vale para a versão 0.5.0. O uso das telas está no [manual](manual.md).
 
 - [Visão geral](#visão-geral)
 - [Organização do código](#organização-do-código)
@@ -43,12 +43,18 @@ O mesmo servidor atende a janela, os celulares e a página do cliente. Ele roda 
 |---|---|
 | `shared/domain.ts` | Tipos, rótulos e regras usados pelos dois lados: situação, valor devido, totais do caixa |
 | `shared/messages.ts` | Textos do WhatsApp e troca das palavras entre chaves |
+| `shared/theme.ts` | Cores prontas e tons derivados da cor da loja, com contraste conferido |
+| `shared/nfe.ts` | Leitura do XML da nota do fornecedor |
 | `shared/pix.ts` | Validação de chave Pix e geração do código BR Code |
 | `server/index.ts` | Entrada: escolhe entre servir, instalar e desinstalar |
 | `server/app.ts` | Sessão, clientes, ordens, orçamento, fotos, página do cliente e administração |
 | `server/export.ts`, `server/xlsx.ts` | Planilha do período e gravador de `.xlsx`, sem dependências |
 | `server/management.ts` | Painel, pagamentos, saldos em aberto, estoque, caixa e relatórios |
 | `server/sales.ts` | Vendas, serviços prontos e despesas |
+| `server/bills.ts` | Contas a pagar |
+| `server/inventory.ts` | Entrada pela nota e contagem de estoque |
+| `server/followup.ts` | Telefones repetidos, histórico do aparelho e aparelhos esquecidos |
+| `server/audit.ts` | Registro de mudanças |
 | `server/intake.ts` | Senha do aparelho e assinaturas |
 | `server/backup.ts` | Cópias diárias, segunda cópia e restauração |
 | `server/network.ts` | Liga e desliga o acesso pela rede local |
@@ -58,10 +64,13 @@ O mesmo servidor atende a janela, os celulares e a página do cliente. Ele roda 
 | `server/http.ts` | Validação, consultas e datas |
 | `server/seed.ts` | Dados da demonstração |
 | `src/lib.ts` | Chamadas à API, formatação e mensagens do WhatsApp |
+| `src/theme.ts` | Aplica a cor da loja na página |
+| `src/ui.tsx` | Componentes comuns: campos, avisos, etapas e botão do WhatsApp |
 | `src/program.ts` | Conversa entre a página e a janela |
 | `src/pages/` | Uma tela por arquivo |
 | `build/instalador.ts` | Gera o instalador |
 | `build/programa/Bancada.cs` | Janela do programa |
+| `.github/workflows/testes.yml` | Testes a cada envio ao GitHub |
 | `build/webview2/` | Componente da Microsoft, sem alterações |
 
 ## Ambiente e comandos
@@ -141,7 +150,11 @@ SQLite em modo WAL, com chaves estrangeiras ativas e `secure_delete`, que sobres
 | `photos`, `signatures` | Imagens JPEG e PNG, guardadas no próprio banco |
 | `payments` | Pagamentos e devoluções das ordens |
 | `parts`, `stock_movements` | Estoque e movimentações |
-| `sales`, `sale_items` | Vendas de balcão |
+| `sales`, `sale_items`, `sale_payments` | Vendas de balcão, itens e formas de pagamento |
+| `invoices` | Notas de fornecedor já importadas |
+| `bills` | Contas a pagar. `expense_id` aponta para a despesa do pagamento, e `next_id`, para a conta do mês seguinte |
+| `notices` | Conversas abertas no WhatsApp, por ordem |
+| `audit` | Registro de mudanças |
 | `services` | Serviços com preço pronto |
 | `expenses` | Despesas |
 | `cash_closings` | Fechamentos de caixa, um por dia |
@@ -152,7 +165,7 @@ Convenções:
 - **Instantes** são texto ISO em UTC (`*_at`). **Dias** são `AAAA-MM-DD` no fuso do servidor (`day`, `due_date`, `warranty_until`).
 - **Lançamentos** financeiros não são apagados: recebem `voided_at`.
 - **`orders.checklist` e `orders.unlock`** guardam JSON, ou texto vazio. **`shop.messages`** guarda só os textos diferentes do original.
-- **Percentuais** são inteiros em centésimos (`commission_bps`: 1250 é 12,5%).
+- **Percentuais** são inteiros em centésimos (`commission_bps`, `debit_fee_bps`: 1250 é 12,5%).
 
 ### Migrações
 
@@ -189,8 +202,28 @@ A taxa é copiada da loja na abertura da ordem, então mudar o padrão não afet
 ### Caixa e relatórios
 
 - `cashTotals` soma pagamentos e vendas e desconta despesas. O fechamento usa só a parte em dinheiro.
+- `fee_cents` guarda a taxa da maquininha de cada pagamento e venda, calculada por `cardFee` no recebimento. Na devolução, é negativa.
+- A soma de `sale_payments` é sempre igual ao total da venda.
 - Com o dia fechado, nada é lançado, estornado ou cancelado nele.
 - O lucro usa ordens **entregues** no período, taxas, vendas, custo das peças e despesas em que `countsAsCost` é verdadeiro. O quadro de dinheiro usa a data do **recebimento** e todas as despesas.
+
+### Contas a pagar
+
+Pagar cria uma despesa no dia e, se a conta for mensal, a do mês seguinte. `bills.day` guarda o dia original, para uma conta do dia 31 voltar ao 31 depois de fevereiro. Cancelar a despesa limpa `expense_id` e reabre a conta; `next_id` evita que um segundo pagamento duplique o mês seguinte.
+
+### Nota do fornecedor e contagem
+
+O navegador lê o XML e envia só os itens conferidos. O código da unidade tributável tem preferência sobre o da caixa, e o custo unitário é `(produto − desconto + frete + seguro + outros + IPI + ICMS-ST) / quantidade`. A chave da nota é única em `invoices`. O sistema não valida a assinatura da nota nem consulta a Sefaz.
+
+Na contagem, cada item leva a quantidade que o sistema tinha quando começou a ser contado. Se ela mudou, a rota recusa tudo com 409.
+
+### Telefone e aparelho
+
+`phoneKey` compara DDD e os 8 últimos números. O cadastro com telefone já usado recebe 409, a não ser que venha com `samePhone: true`. A busca por série ignora maiúsculas, espaços, traços, pontos e barras, e exige 5 caracteres.
+
+### Registro de mudanças
+
+`describeChanges` compara antes e depois e gera o texto. A gravação fica na mesma transação da mudança quando a rota usa uma. Senhas e códigos nunca entram no texto.
 
 ### Comissão
 
@@ -246,6 +279,9 @@ Todas as rotas começam com `/api` e trocam JSON, exceto o envio de fotos, que u
 | `GET /network` | Situação do acesso pela rede |
 | `POST /password` | Troca a própria senha |
 | `GET /customers`, `POST /customers` | Busca (`q`) e cadastro |
+| `GET /customers/by-phone`, `GET /customers/duplicates` | Donos de um telefone (`phone`) e grupos de telefone igual |
+| `GET /devices` | Ordens do mesmo número de série (`serial`) |
+| `GET /forgotten` | Aparelhos prontos há 30 dias ou mais |
 | `GET /customers/:id`, `PUT /customers/:id` | Cliente com as ordens, e edição |
 | `GET /orders`, `POST /orders` | Lista (`status`, `q`, `mine`, `offset`; 50 por página) e abertura |
 | `GET /orders/:id`, `PUT /orders/:id` | Ordem completa, e edição do aparelho e diagnóstico |
@@ -258,6 +294,7 @@ Todas as rotas começam com `/api` e trocam JSON, exceto o envio de fotos, que u
 | `POST /orders/:id/status` | Situação. Com `waiting_part`, aceita `part` (`description`, `supplier`, `eta`) |
 | `POST /orders/:id/warranty` | Abre ordem de garantia |
 | `POST /orders/:id/notes` | Anotação |
+| `POST /orders/:id/notices` | Registra que a conversa do WhatsApp foi aberta (`kind`) |
 | `POST /orders/:id/photos/:stage` | Envia foto (`in` ou `out`) |
 | `GET /orders/:id/photos/:photo`, `DELETE /orders/:id/photos/:photo` | Lê e exclui foto |
 | `POST /orders/:id/signatures/:stage`, `GET /orders/:id/signatures/:stage` | Grava e lê assinatura |
@@ -266,6 +303,8 @@ Todas as rotas começam com `/api` e trocam JSON, exceto o envio de fotos, que u
 | `GET /parts`, `POST /parts`, `PUT /parts/:id` | Estoque |
 | `GET /parts/:id/movements`, `POST /parts/:id/movements` | Movimentações |
 | `POST /parts/entries` | Entrada de várias peças, tudo ou nada |
+| `GET /invoices/:key`, `POST /parts/invoice` | Consulta se a nota já entrou, e importa os itens. `bills` exige administrador |
+| `POST /parts/count` | Contagem de estoque, tudo ou nada |
 | `GET /balances` | Saldos em aberto |
 | `GET /services`, `POST /services`, `PUT /services/:id` | Serviços prontos |
 | `GET /sales/:day`, `POST /sales`, `POST /sales/:id/void` | Vendas de balcão |
@@ -275,6 +314,11 @@ Todas as rotas começam com `/api` e trocam JSON, exceto o envio de fotos, que u
 | Rota | Uso |
 |---|---|
 | `PUT /admin/shop` | Dados da loja |
+| `PUT /admin/theme` | Cor do sistema |
+| `GET /admin/audit` | Registro de mudanças (`area`, `offset`; 50 por página) |
+| `POST /admin/customers/merge` | Junta dois cadastros (`keep`, `remove`) |
+| `GET /admin/bills`, `POST /admin/bills`, `PUT /admin/bills/:id` | Contas a pagar |
+| `POST /admin/bills/:id/pay`, `POST /admin/bills/:id/cancel` | Paga e exclui conta |
 | `PUT /admin/messages` | Textos do WhatsApp e link de avaliação |
 | `POST /admin/recovery-code` | Gera o código de recuperação de quem está logado |
 | `PUT /admin/network` | Liga ou desliga o acesso pela rede |
@@ -313,7 +357,10 @@ O banco e os backups **não são criptografados** e contêm nome, telefone, CPF 
 
 - `useGet` busca dados e `useAction` executa uma ação por vez, guardando o erro. Os erros de campo aparecem ao lado do campo.
 - Datas e valores passam pelas funções de `src/lib.ts`. `parseMoney` aceita os formatos usados no Brasil.
-- As cores e medidas ficam em variáveis no início de `src/styles.css`. Abaixo de 48rem, o menu vai para o alto e as tabelas viram blocos.
+- As cores e medidas ficam em variáveis no início de `src/styles.css`. `--primary`, `--primary-dark`, `--primary-soft`, `--bg` e `--line` são calculadas por `themeColors` a partir de `shop.theme_color`. Use sempre as variáveis, e deixe vermelho, verde e amarelo de aviso fixos, porque têm significado.
+- `themeColors` escurece a cor até o texto branco ter contraste de pelo menos 5,5:1. Os testes conferem as cores prontas e casos extremos.
+- `toast`, ou o segundo argumento de `run`, mostra o aviso de sucesso.
+- Abaixo de 48rem, o menu vira uma barra no pé da tela com **Mais**, e as tabelas viram blocos.
 
 ## Testes
 
@@ -326,7 +373,10 @@ O banco e os backups **não são criptografados** e contêm nome, telefone, CPF 
 | `tests/features.test.ts` | Pix, taxa, verificação e acesso pela rede |
 | `tests/counter.test.ts` | Vendas, despesas, serviços, senha, assinaturas, painel e restauração |
 | `tests/shop.test.ts` | Recuperação de senha, espera de peça, saldos, comissão, códigos, mensagens e planilha |
+| `tests/office.test.ts` | Taxa do cartão, pagamento dividido, clientes repetidos, nota, contagem, contas, esquecidos, registro de mudanças e cores |
 | `tests/lib.test.ts` | Funções da interface |
+
+O GitHub roda a compilação e os testes a cada envio, no Windows e no Linux.
 
 As telas, a janela e o instalador não têm teste automático. Confira-os à mão antes de publicar.
 
@@ -357,7 +407,9 @@ Cada instalação atende uma loja. Para várias, rode uma instância por loja, c
 - Uma loja por instalação.
 - Sem nota fiscal, cobrança de cartão ou confirmação automática de Pix.
 - Sem recuperação de senha quando o único administrador perde também o código.
-- Sem exclusão de clientes ou ordens pela tela.
+- Sem exclusão de clientes ou ordens pela tela, exceto ao juntar cadastros.
+- Uma taxa única para o crédito, sem distinguir parcelas.
+- O aviso no WhatsApp é contado quando a conversa é aberta, não quando a mensagem é enviada.
 - Sem atualização automática.
 - O nome digitado na aprovação e a assinatura na tela são registros simples, sem certificado digital.
 - O programa instalado exige Windows 10 ou 11 de 64 bits.

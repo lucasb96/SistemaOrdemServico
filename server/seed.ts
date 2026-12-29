@@ -19,7 +19,7 @@ const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISO
 await call('POST', '/setup', { shopName: 'Oficina do Celular', name: 'Marina Prado', email: 'demo@bancada.app', password: 'demo1234' });
 await call('PUT', '/admin/shop', {
   name: 'Oficina do Celular', phone: '(11) 5555-0100', address: 'Rua das Oficinas, 120', warrantyDays: 90, publicUrl: '',
-  diagnosticFeeCents: 5000, pixKeyType: 'random', pixKey: '123e4567-e12b-12d1-a456-426655440000', pixCity: 'São Paulo',
+  diagnosticFeeCents: 5000, debitFeeBps: 160, creditFeeBps: 390, pixKeyType: 'random', pixKey: '123e4567-e12b-12d1-a456-426655440000', pixCity: 'São Paulo',
   terms: 'Aparelhos não retirados em até 90 dias após o aviso poderão ter cobrança de armazenagem.',
 });
 
@@ -53,11 +53,18 @@ await call('POST', '/orders/8/payments', { kind: 'payment', method: 'debit', amo
 await call('POST', '/orders/4/payments', { kind: 'payment', method: 'cash', amountCents: 27000 });
 for (const [name, priceCents, part] of [['Troca de bateria', 8000, 'Bateria'], ['Troca de tela', 12000, 'Tela compatível'], ['Limpeza interna', 9000, null]] as const)
   await call('POST', '/services', { name, priceCents, partId: part ? parts[part] : null });
-await call('POST', '/sales', { method: 'cash', items: [{ description: 'Capinha transparente', quantity: 2, unitCents: 3500, partId: parts['Capinha transparente'] }] });
+await call('POST', '/sales', { payments: [{ method: 'cash', amountCents: 5000 }, { method: 'pix', amountCents: 2000 }], items: [{ description: 'Capinha transparente', quantity: 2, unitCents: 3500, partId: parts['Capinha transparente'] }] });
 await call('PUT', '/orders/5/unlock', { unlock: { kind: 'pattern', value: '14789' } });
 const now = new Date();
 const local = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 await call('POST', `/admin/cash/${local}/expenses`, { kind: 'bills', description: 'Conta de luz', method: 'cash', amountCents: 18000 });
+// Um aparelho pronto há mais de dois meses, de quem também tem outro cadastro com o mesmo telefone.
+const { id: forgotten } = await call<{ id: number }>('POST', '/orders', { deviceType: 'Tablet', brand: 'Samsung', model: 'Galaxy Tab A8', serial: 'R9TT40ABCDE', reportedIssue: 'Tela apagada', customer: { name: 'Camila S. Teixeira', phone: '11 95555-0122' }, samePhone: true });
+await call('POST', `/orders/${forgotten}/status`, { status: 'ready' });
+db.prepare('UPDATE orders SET created_at = ?, ready_at = ? WHERE id = ?').run(new Date(Date.now() - 80 * 86_400_000).toISOString(), new Date(Date.now() - 66 * 86_400_000).toISOString(), forgotten);
+for (const [kind, description, amountCents, due, monthly] of [['bills', 'Aluguel', 180_000, 2, true], ['bills', 'Internet', 12_990, -1, true], ['parts', 'Distribuidora Central, parcela 2 de 3', 64_000, 21, false]] as const)
+  await call('POST', '/admin/bills', { kind, description, amountCents, due: day(due), monthly });
+await call('PUT', `/parts/${parts['Bateria']}`, { name: 'Bateria', sku: '7890000000100', minQuantity: 2, costCents: 9500, priceCents: 18900 });
 db.prepare('UPDATE orders SET quote_sent_at = ? WHERE id = 6').run(new Date(Date.now() - 3 * 86_400_000).toISOString());
 db.close();
 console.log('Demonstração pronta. Entre com demo@bancada.app e senha demo1234');

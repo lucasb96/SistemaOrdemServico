@@ -50,6 +50,15 @@ export interface Payment {
   day: string; createdAt: string; voided: boolean; author: string;
 }
 export const signedCents = (p: Payment) => (p.voided ? 0 : p.kind === 'refund' ? -p.amountCents : p.amountCents);
+/** Taxa que a maquininha desconta. Fica gravada em cada recebimento, então mudar o percentual não altera meses anteriores. */
+export const cardFee = (shop: Pick<Shop, 'debitFeeBps' | 'creditFeeBps'>, method: Method, cents: number) =>
+  Math.round(cents * (method === 'debit' ? shop.debitFeeBps : method === 'credit' ? shop.creditFeeBps : 0) / 10_000);
+/** DDD e os 8 últimos números, para reconhecer o mesmo telefone com ou sem +55 e o nono dígito. */
+export const phoneKey = (phone: string) => {
+  const digits = phone.replace(/\D/g, '');
+  const local = digits.length >= 12 && digits.startsWith('55') ? digits.slice(2) : digits;
+  return local.slice(0, 2) + local.slice(-8);
+};
 /** Quanto o cliente deve pela ordem. Com o orçamento recusado, só a taxa de diagnóstico; ordem cancelada não é cobrada. */
 export const dueCents = (o: { status: Status; quoteStatus: QuoteStatus; diagnosticFeeCents: number }, total: number) =>
   (o.status === 'canceled' ? 0 : o.quoteStatus === 'rejected' ? o.diagnosticFeeCents : total);
@@ -80,13 +89,15 @@ export interface CashDay {
 /** Soma do dia, já descontadas as despesas. Sem `method`, soma todas as formas. */
 export const cashTotals = (d: Pick<CashDay, 'payments' | 'sales' | 'expenses'>, method?: Method) => {
   const pick = <T extends { method: Method; voided: boolean }>(list: T[]) => list.filter((x) => !x.voided && (!method || x.method === method));
-  const received = pick(d.payments).reduce((n, p) => n + signedCents(p), 0) + pick(d.sales).reduce((n, s) => n + s.totalCents, 0);
+  const sold = d.sales.filter((s) => !s.voided).flatMap((s) => s.payments).filter((p) => !method || p.method === method);
+  const received = pick(d.payments).reduce((n, p) => n + signedCents(p), 0) + sold.reduce((n, p) => n + p.amountCents, 0);
   const spent = pick(d.expenses).reduce((n, e) => n + e.amountCents, 0);
   return { received, spent, balance: received - spent };
 };
 
 export interface SaleItem { description: string; quantity: number; unitCents: number; partId: number | null }
-export interface Sale { id: number; day: string; method: Method; note: string; createdAt: string; voided: boolean; author: string; items: SaleItem[]; totalCents: number }
+export interface SalePayment { method: Method; amountCents: number }
+export interface Sale { id: number; day: string; payments: SalePayment[]; note: string; createdAt: string; voided: boolean; author: string; items: SaleItem[]; totalCents: number }
 export interface Service { id: number; name: string; priceCents: number; partId: number | null; partName: string | null; active: boolean }
 
 export const EXPENSE_KINDS = ['parts', 'bills', 'salaries', 'withdrawal', 'other'] as const;
@@ -102,6 +113,8 @@ export interface Report {
   received: { method: Method; cents: number }[]; opened: number; delivered: number; billedCents: number; partsCostCents: number;
   averageDays: number | null; feesCents: number; approved: number; rejected: number; warranties: number;
   technicians: { name: string; delivered: number; billedCents: number; commissionCents: number }[];
+  /** Descontado pela maquininha nos cartões do período. */
+  cardFeesCents: number;
   sales: number; salesCents: number; salesCostCents: number; expenses: { kind: ExpenseKind; cents: number }[];
 }
 /** Contas do relatório, iguais na tela e na planilha. */
@@ -110,8 +123,8 @@ export function reportTotals(r: Report) {
   const sum = (kinds: readonly ExpenseKind[]) => kinds.reduce((n, k) => n + expense(k), 0);
   const received = r.received.reduce((n, x) => n + x.cents, 0);
   return {
-    expense, received, balance: received - sum(EXPENSE_KINDS),
-    profit: r.billedCents + r.feesCents + r.salesCents - r.partsCostCents - r.salesCostCents - sum(EXPENSE_KINDS.filter(countsAsCost)),
+    expense, received, balance: received - r.cardFeesCents - sum(EXPENSE_KINDS),
+    profit: r.billedCents + r.feesCents + r.salesCents - r.partsCostCents - r.salesCostCents - r.cardFeesCents - sum(EXPENSE_KINDS.filter(countsAsCost)),
   };
 }
 
@@ -128,6 +141,19 @@ export interface OpenBalance {
   id: number; token: string; status: Status; deviceType: string; brand: string; model: string;
   customerId: number; customerName: string; customerPhone: string; closedAt: string; balanceCents: number;
 }
+
+export interface Bill { id: number; kind: ExpenseKind; description: string; amountCents: number; due: string; monthly: boolean; paidDay: string | null; paidCents: number | null }
+export interface BillList { open: Bill[]; paid: Bill[] }
+/** Com quantos dias de antecedência a conta aparece no Painel. */
+export const BILL_WARNING_DAYS = 3;
+
+export const AUDIT_AREAS = ['money', 'stock', 'settings', 'users', 'customers'] as const;
+export type AuditArea = (typeof AUDIT_AREAS)[number];
+export const AUDIT_LABEL: Record<AuditArea, string> = { money: 'Dinheiro', stock: 'Estoque e preços', settings: 'Ajustes', users: 'Funcionários', customers: 'Clientes' };
+export interface AuditList { entries: { id: number; area: AuditArea; message: string; createdAt: string; author: string }[]; hasMore: boolean }
+
+/** Outra ordem do mesmo aparelho, pelo número de série. */
+export interface DeviceVisit { id: number; status: Status; deviceType: string; brand: string; model: string; reportedIssue: string; createdAt: string; warrantyUntil: string | null; customerName: string }
 
 export type BackupSource = 'local' | 'copy';
 export interface BackupPlace { dir: string; last: string | null; error: string; files: string[] }
@@ -146,7 +172,7 @@ export interface User { id: number; name: string; email: string; role: 'admin' |
 export interface Shop {
   name: string; phone: string; address: string; warrantyDays: number; terms: string; publicUrl: string;
   pixKey: string; pixCity: string; diagnosticFeeCents: number;
-  messages: Messages; reviewUrl: string; commissionBase: CommissionBase;
+  messages: Messages; reviewUrl: string; commissionBase: CommissionBase; debitFeeBps: number; creditFeeBps: number; themeColor: string;
 }
 /** Acesso por outros aparelhos na rede da loja. `fixed`: definido fora do sistema, pela variável HOST. */
 export interface NetworkStatus { enabled: boolean; url: string | null; fixed: boolean }
@@ -165,9 +191,15 @@ export interface DashboardOrder extends OrderSummary { token: string; since: str
 export const QUOTE_WAIT_DAYS = 2;
 export interface DashboardPart extends Omit<DashboardOrder, 'since'> { since: string | null; partDescription: string; partSupplier: string }
 export interface Dashboard {
-  parts: DashboardPart[]; debts: { count: number; cents: number };
+  parts: DashboardPart[]; debts: { count: number; cents: number }; forgotten: number;
+  /** Contas vencidas ou perto de vencer. Só para administradores. */
+  bills: { count: number; cents: number; late: number } | null;
   late: DashboardOrder[]; today: DashboardOrder[]; waiting: DashboardOrder[]; ready: DashboardOrder[]; lowParts: Pick<Part, 'id' | 'name' | 'quantity' | 'minQuantity'>[];
 }
+
+/** Aparelhos prontos que ninguém buscou. */
+export const FORGOTTEN_DAYS = 30;
+export interface ForgottenOrder extends DashboardOrder { notices: number; lastNotice: string | null }
 
 export interface OrderDetail extends Omit<OrderSummary, 'customerName' | 'customerPhone' | 'totalCents' | 'technicianName'> {
   token: string; serial: string; accessories: string; condition: string; reportedIssue: string; diagnosis: string;
@@ -185,5 +217,5 @@ export interface PublicOrder {
   diagnosticFeeCents: number; checklist: Checklist | null; pix: string | null;
   photos: Photo[];
   events: Pick<OrderEvent, 'id' | 'message' | 'createdAt'>[];
-  shop: Pick<Shop, 'name' | 'phone' | 'address'>;
+  shop: Pick<Shop, 'name' | 'phone' | 'address' | 'themeColor'>;
 }

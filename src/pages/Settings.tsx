@@ -1,38 +1,62 @@
-import { useEffect, useState } from 'react';
+import { CreditCard, DatabaseBackup, History, KeyRound, MessageCircle, Palette, Smartphone, Store } from 'lucide-react';
+import { type FormEvent, useEffect, useState } from 'react';
 import { type BackupStatus, COMMISSION_BASE_LABEL, COMMISSION_BASES, type NetworkStatus } from '../../shared/domain.ts';
 import { PIX_KEY_LABEL, PIX_KEY_TYPES, pixKeyType } from '../../shared/pix.ts';
-import { useLocation } from 'react-router';
+import { Link, useParams } from 'react-router';
 import { useSession } from '../App.tsx';
-import { api, centsToInput, formatDateTime, formValues, readMoney, useAction, useGet } from '../lib.ts';
+import { api, centsToInput, formatDateTime, formValues, percentToInput, readMoney, readPercent, useAction, useGet } from '../lib.ts';
 import { program } from '../program.ts';
 import { Qr } from '../Qr.tsx';
-import { Alert, Area, Field, Loading } from '../ui.tsx';
+import { Alert, Area, Field, Loading, PageHead } from '../ui.tsx';
+import { Appearance } from './Appearance.tsx';
+import { Audit } from './Audit.tsx';
 import { Messages } from './Messages.tsx';
 import { Recovery } from './Recovery.tsx';
 
+const SECTIONS = [
+  ['loja', 'Loja', Store], ['aparencia', 'Aparência', Palette], ['cobranca', 'Cobrança', CreditCard], ['mensagens', 'Mensagens', MessageCircle],
+  ['celulares', 'Celulares', Smartphone], ['backup', 'Backup', DatabaseBackup], ['seguranca', 'Segurança', KeyRound], ['mudancas', 'Mudanças', History],
+] as const;
+
 export function Settings() {
   const { user } = useSession();
-  const { hash } = useLocation();
-  useEffect(() => { if (hash) document.getElementById(hash.slice(1))?.scrollIntoView(); }, [hash]);
+  const { secao } = useParams();
+  if (user.role !== 'admin') return <><PageHead title="Ajustes" /><div className="stack narrow"><Password /></div></>;
+  const section = SECTIONS.find(([key]) => key === secao)?.[0] ?? 'loja';
   return (
     <>
-      <div className="page-head"><h1>Ajustes</h1></div>
-      <div className="stack narrow">{user.role === 'admin' && <><ShopForm /><Messages /><NetworkAccess /><Backup /></>}<Password />{user.role === 'admin' && <div id="recuperacao"><Recovery /></div>}</div>
+      <PageHead title="Ajustes" />
+      <div className="settings">
+        <nav className="sections" aria-label="Seções dos ajustes">{SECTIONS.map(([key, label, Icon]) => (
+          <Link key={key} to={`/ajustes/${key}`} className={key === section ? 'active' : undefined} aria-current={key === section ? 'page' : undefined}><Icon aria-hidden />{label}</Link>))}</nav>
+        <div className="stack">{section === 'loja' ? <ShopForm /> : section === 'aparencia' ? <Appearance /> : section === 'cobranca' ? <ChargeForm /> : section === 'mensagens' ? <Messages />
+          : section === 'celulares' ? <NetworkAccess /> : section === 'backup' ? <Backup /> : section === 'seguranca' ? <><Password /><Recovery /></> : <Audit />}</div>
+      </div>
     </>
   );
 }
 
-function ShopForm() {
+/** Loja e Cobrança são telas separadas do mesmo cadastro: cada uma envia o que mudou junto com o resto como está. */
+function useShopForm() {
   const { shop, reload } = useSession();
   const { busy, error, run } = useAction();
-  const [saved, setSaved] = useState(false);
+  const submit = (read: (values: Record<string, string>) => object) => (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const values = formValues(e.currentTarget);
+    void run(async () => {
+      const { messages: _messages, reviewUrl: _reviewUrl, ...current } = shop;
+      await api('PUT', '/admin/shop', { ...current, pixKeyType: shop.pixKey ? pixKeyType(shop.pixKey) : 'cnpj', ...values, ...read(values) });
+      await reload();
+    }, 'Alterações salvas');
+  };
+  return { shop, busy, error, submit };
+}
+
+function ShopForm() {
+  const { shop, busy, error, submit } = useShopForm();
   return (
-    <form className="card stack" onChange={() => setSaved(false)} onSubmit={(e) => {
-      e.preventDefault();
-      const values = formValues(e.currentTarget);
-      void run(async () => { await api('PUT', '/admin/shop', { ...values, warrantyDays: Number(values.warrantyDays), diagnosticFeeCents: readMoney(values, 'diagnosticFeeCents') }); await reload(); setSaved(true); });
-    }}>
-      <h2>Loja</h2>
+    <form className="card stack" onSubmit={submit((v) => ({ warrantyDays: Number(v.warrantyDays) }))}>
+      <h2>Dados da loja</h2>
       <div className="grid">
         <Field label="Nome" name="name" required maxLength={120} defaultValue={shop.name} error={error} />
         <Field label="Telefone" name="phone" type="tel" maxLength={30} defaultValue={shop.phone} error={error} />
@@ -40,11 +64,27 @@ function ShopForm() {
         <Field label="Garantia em dias" name="warrantyDays" type="number" min={0} max={3650} required defaultValue={shop.warrantyDays} error={error} />
       </div>
       <Field label="Endereço do sistema na internet" name="publicUrl" type="url" placeholder="https://" defaultValue={shop.publicUrl} hint="Usado no link de acompanhamento enviado ao cliente" error={error} />
-      <h2>Cobrança</h2>
+      <Area label="Condições impressas na ordem" name="terms" rows={5} maxLength={4000} defaultValue={shop.terms} error={error} />
+      <Alert error={error} />
+      <div><button className="btn primary" disabled={busy}>Salvar</button></div>
+    </form>
+  );
+}
+
+function ChargeForm() {
+  const { shop, busy, error, submit } = useShopForm();
+  return (
+    <form className="card stack" onSubmit={submit((v) => ({ diagnosticFeeCents: readMoney(v, 'diagnosticFeeCents'), debitFeeBps: readPercent(v, 'debitFeeBps'), creditFeeBps: readPercent(v, 'creditFeeBps') }))}>
+      <h2>Taxa da maquininha</h2>
+      <p className="muted">O relatório desconta a taxa do lucro. Mudar o percentual vale para os próximos recebimentos.</p>
       <div className="grid">
-        <Field label="Taxa de diagnóstico em reais" name="diagnosticFeeCents" inputMode="decimal" required defaultValue={centsToInput(shop.diagnosticFeeCents)}
-          hint="Sugerida em cada nova ordem e cobrada só se o orçamento for recusado. Use 0,00 para não cobrar." error={error} />
+        <Field label="Cartão de débito em %" name="debitFeeBps" inputMode="decimal" defaultValue={percentToInput(shop.debitFeeBps)} error={error} />
+        <Field label="Cartão de crédito em %" name="creditFeeBps" inputMode="decimal" defaultValue={percentToInput(shop.creditFeeBps)} hint="Se a taxa muda com as parcelas, use a média" error={error} />
       </div>
+      <h2>Diagnóstico</h2>
+      <div className="half"><Field label="Taxa de diagnóstico em reais" name="diagnosticFeeCents" inputMode="decimal" required defaultValue={centsToInput(shop.diagnosticFeeCents)}
+        hint="Sugerida em cada nova ordem e cobrada só se o orçamento for recusado. Use 0,00 para não cobrar." error={error} /></div>
+      <h2>Pix</h2>
       <div className="grid">
         <div className="field"><label htmlFor="pix-type">Tipo da chave Pix</label><select id="pix-type" name="pixKeyType" defaultValue={shop.pixKey ? pixKeyType(shop.pixKey) : 'cnpj'}>
           {PIX_KEY_TYPES.map((t) => <option key={t} value={t}>{PIX_KEY_LABEL[t]}</option>)}</select></div>
@@ -54,10 +94,8 @@ function ShopForm() {
       <h2>Comissão</h2>
       <div className="half field"><label htmlFor="commission-base">Calculada sobre</label><select id="commission-base" name="commissionBase" defaultValue={shop.commissionBase}>
         {COMMISSION_BASES.map((b) => <option key={b} value={b}>{COMMISSION_BASE_LABEL[b]}</option>)}</select><small>O percentual de cada pessoa fica em Funcionários. Mudanças valem para as próximas entregas.</small></div>
-      <h2>Impressão</h2>
-      <Area label="Condições impressas na ordem" name="terms" rows={5} maxLength={4000} defaultValue={shop.terms} error={error} />
       <Alert error={error} />
-      <div className="actions"><button className="btn primary" disabled={busy}>Salvar</button><span className="muted" role="status">{saved && 'Alterações salvas'}</span></div>
+      <div><button className="btn primary" disabled={busy}>Salvar</button></div>
     </form>
   );
 }
@@ -103,7 +141,7 @@ function Backup() {
       <p>{data.last ? `Última cópia: ${formatDateTime(data.last)}` : 'Nenhuma cópia ainda'}. O sistema faz uma por dia e outra ao fechar o programa, e guarda as dos 7 últimos dias.</p>
       <p className="muted wrap">Pasta: {data.dir}</p>
       {data.error && <p className="alert" role="alert">A última tentativa falhou: {data.error}</p>}
-      <div><button className="btn" disabled={busy} onClick={() => run(async () => setData(await api('POST', '/admin/backup')))}>Fazer cópia agora</button></div>
+      <div><button className="btn" disabled={busy} onClick={() => run(async () => setData(await api('POST', '/admin/backup')), 'Cópia feita')}>Fazer cópia agora</button></div>
 
       <h3>Segunda cópia</h3>
       {data.copy ? <>
@@ -135,14 +173,12 @@ function Backup() {
 
 function Password() {
   const { busy, error, run } = useAction();
-  const [saved, setSaved] = useState(false);
   return (
     <form className="card stack" onSubmit={(e) => {
       e.preventDefault();
       const form = e.currentTarget;
       const values = formValues(form);
-      setSaved(false);
-      void run(async () => { await api('POST', '/password', values); form.reset(); setSaved(true); });
+      void run(async () => { await api('POST', '/password', values); form.reset(); }, 'Senha alterada');
     }}>
       <h2>Sua senha</h2>
       <div className="grid">
@@ -150,7 +186,7 @@ function Password() {
         <Field label="Nova senha" name="password" type="password" required minLength={8} autoComplete="new-password" error={error} />
       </div>
       <Alert error={error} />
-      <div className="actions"><button className="btn" disabled={busy}>Trocar senha</button><span className="muted" role="status">{saved && 'Senha alterada'}</span></div>
+      <div><button className="btn" disabled={busy}>Trocar senha</button></div>
     </form>
   );
 }

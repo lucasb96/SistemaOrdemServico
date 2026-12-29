@@ -2,41 +2,49 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { Hono } from 'hono';
 import { z } from 'zod';
-import { type Expense, EXPENSE_KINDS, METHODS, money, type Sale, type SaleItem, type Service, totalCents, type User } from '../shared/domain.ts';
+import { cardFee, type Expense, EXPENSE_KINDS, METHODS, money, type Sale, type SaleItem, type SalePayment, type Service, type Shop, totalCents, type User } from '../shared/domain.ts';
+import { type Audit, describeChanges } from './audit.ts';
 import { transaction } from './db.ts';
 import { body, cents, fail, idParam, localDay, now, queries, required, text } from './http.ts';
 
 type Env = { Variables: { user: User } };
 const day = z.iso.date('Data inválida.');
-const SALE = `SELECT s.id, s.day, s.method, s.note, s.created_at createdAt, s.voided_at IS NOT NULL voided, u.name author FROM sales s JOIN users u ON u.id = s.user_id`;
+export const yesNo = (value: boolean) => (value ? 'sim' : 'não');
+const SALE = `SELECT s.id, s.day, s.note, s.created_at createdAt, s.voided_at IS NOT NULL voided, u.name author FROM sales s JOIN users u ON u.id = s.user_id`;
 
 export const isDayClosed = (db: DatabaseSync, d: string) => queries(db).get('SELECT 1 FROM cash_closings WHERE day = ?', d) !== undefined;
 export function salesOf(db: DatabaseSync, d: string): Sale[] {
   const { all } = queries(db);
-  return all<Omit<Sale, 'items' | 'totalCents'>>(`${SALE} WHERE s.day = ? ORDER BY s.id`, d).map((s) => {
+  return all<Omit<Sale, 'items' | 'payments' | 'totalCents'>>(`${SALE} WHERE s.day = ? ORDER BY s.id`, d).map((s) => {
     const items = all<SaleItem>('SELECT description, quantity, unit_cents unitCents, part_id partId FROM sale_items WHERE sale_id = ? ORDER BY id', s.id);
-    return { ...s, voided: Boolean(s.voided), items, totalCents: totalCents(items) };
+    const payments = all<SalePayment>('SELECT method, amount_cents amountCents FROM sale_payments WHERE sale_id = ? ORDER BY id', s.id);
+    return { ...s, voided: Boolean(s.voided), payments, items, totalCents: totalCents(items) };
   });
 }
 export const expensesOf = (db: DatabaseSync, d: string) => queries(db).all<Expense>(
   `SELECT e.id, e.day, e.kind, e.description, e.method, e.amount_cents amountCents, e.created_at createdAt, e.voided_at IS NOT NULL voided, u.name author
    FROM expenses e JOIN users u ON u.id = e.user_id WHERE e.day = ? ORDER BY e.id`, d).map((e) => ({ ...e, voided: Boolean(e.voided) }));
 
-export function registerSalesRoutes(api: Hono<Env>, db: DatabaseSync) {
+export function registerSalesRoutes(api: Hono<Env>, db: DatabaseSync, audit: Audit, shop: () => Shop) {
   const { all, get, run } = queries(db);
 
   api.get('/sales/:day', (c) => c.json(salesOf(db, day.parse(c.req.param('day')))));
   api.post('/sales', async (c) => {
     const v = await body(c, z.object({
-      method: z.enum(METHODS), note: text(200).default(''),
+      payments: z.array(z.object({ method: z.enum(METHODS), amountCents: cents.min(1, 'Informe um valor maior que zero.') })).min(1, 'Informe o pagamento.').max(METHODS.length), note: text(200).default(''),
       items: z.array(z.object({ description: required(200), quantity: z.int().min(1, 'Quantidade inválida.').max(9999), unitCents: cents, partId: z.int().nullable().default(null) }))
         .min(1, 'Adicione pelo menos um item.').max(100),
     }));
     const today = localDay();
     const id = transaction(db, () => {
       if (isDayClosed(db, today)) fail(409, 'O caixa de hoje já foi fechado. Um administrador pode reabri-lo.');
-      if (!totalCents(v.items)) fail(400, 'O total da venda precisa ser maior que zero.');
-      const saleId = Number(run('INSERT INTO sales (user_id, method, note, day, created_at) VALUES (?, ?, ?, ?, ?)', c.var.user.id, v.method, v.note, today, now()).lastInsertRowid);
+      const total = totalCents(v.items);
+      if (!total) fail(400, 'O total da venda precisa ser maior que zero.');
+      const paid = v.payments.reduce((n, p) => n + p.amountCents, 0);
+      if (paid !== total) fail(400, `Os pagamentos somam ${money(paid)}, mas a venda é de ${money(total)}.`);
+      const saleId = Number(run('INSERT INTO sales (user_id, note, day, created_at) VALUES (?, ?, ?, ?)', c.var.user.id, v.note, today, now()).lastInsertRowid);
+      const store = shop();
+      for (const p of v.payments) run('INSERT INTO sale_payments (sale_id, method, amount_cents, fee_cents) VALUES (?, ?, ?, ?)', saleId, p.method, p.amountCents, cardFee(store, p.method, p.amountCents));
       for (const item of v.items) {
         let cost = 0;
         if (item.partId !== null) {
@@ -63,6 +71,7 @@ export function registerSalesRoutes(api: Hono<Env>, db: DatabaseSync) {
         run('UPDATE parts SET quantity = quantity + ? WHERE id = ?', item.quantity, item.partId);
         run('INSERT INTO stock_movements (part_id, user_id, delta, reason, created_at) VALUES (?, ?, ?, ?, ?)', item.partId, c.var.user.id, item.quantity, `Venda ${id} cancelada`, now());
       }
+      audit(c.var.user.id, 'money', `Venda ${id} cancelada`);
     });
     return c.json({ ok: true });
   });
@@ -80,14 +89,16 @@ export function registerSalesRoutes(api: Hono<Env>, db: DatabaseSync) {
   api.put('/services/:id', async (c) => {
     const v = await body(c, serviceSchema);
     checkPart(v.partId);
-    const { changes } = run('UPDATE services SET name = ?, price_cents = ?, part_id = ?, active = ? WHERE id = ?', v.name, v.priceCents, v.partId, v.active ? 1 : 0, idParam(c));
-    if (!changes) fail(404, 'Serviço não encontrado.');
+    const before = get<{ name: string; priceCents: number; partId: number | null; active: number }>('SELECT name, price_cents priceCents, part_id partId, active FROM services WHERE id = ?', idParam(c)) ?? fail(404, 'Serviço não encontrado.');
+    run('UPDATE services SET name = ?, price_cents = ?, part_id = ?, active = ? WHERE id = ?', v.name, v.priceCents, v.partId, v.active ? 1 : 0, idParam(c));
+    const changed = describeChanges({ ...before, active: Boolean(before.active) }, v, { name: ['Nome'], priceCents: ['Preço', money], active: ['Em uso', yesNo] });
+    if (changed) audit(c.var.user.id, 'stock', `Serviço ${before.name}: ${changed}`);
     return c.json({ ok: true });
   });
 }
 
 /** Despesas ficam no Caixa, que é só do administrador. */
-export function registerExpenseRoutes(api: Hono<Env>, db: DatabaseSync, reply: (d: string) => unknown) {
+export function registerExpenseRoutes(api: Hono<Env>, db: DatabaseSync, audit: Audit, reply: (d: string) => unknown) {
   const { get, run } = queries(db);
   const open = (d: string) => { if (isDayClosed(db, d)) fail(409, 'O caixa deste dia está fechado. Reabra-o para mudar as despesas.'); };
   api.post('/admin/cash/:day/expenses', async (c) => {
@@ -104,9 +115,12 @@ export function registerExpenseRoutes(api: Hono<Env>, db: DatabaseSync, reply: (
     const d = day.parse(c.req.param('day'));
     transaction(db, () => {
       open(d);
-      const e = get<{ voided: number; cents: number }>('SELECT voided_at IS NOT NULL voided, amount_cents cents FROM expenses WHERE id = ? AND day = ?', idParam(c), d) ?? fail(404, 'Despesa não encontrada.');
+      const e = get<{ voided: number; cents: number; description: string }>('SELECT voided_at IS NOT NULL voided, amount_cents cents, description FROM expenses WHERE id = ? AND day = ?', idParam(c), d) ?? fail(404, 'Despesa não encontrada.');
       if (e.voided) fail(409, `A despesa de ${money(e.cents)} já foi cancelada.`);
       run('UPDATE expenses SET voided_at = ? WHERE id = ?', now(), idParam(c));
+      // A conta que gerou esta despesa volta a ficar em aberto.
+      run('UPDATE bills SET expense_id = NULL WHERE expense_id = ?', idParam(c));
+      audit(c.var.user.id, 'money', `Despesa cancelada: ${e.description}, ${money(e.cents)}`);
     });
     return c.json(reply(d) as object);
   });

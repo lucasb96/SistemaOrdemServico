@@ -1,9 +1,9 @@
-import { Plus, Search } from 'lucide-react';
+import { ClipboardList, Search } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { type OrderList, type OrderSummary, STATUS_LABEL, type Status, STATUSES } from '../../shared/domain.ts';
 import { api, deviceName, formatDate, isLate, money, useAction, useGet } from '../lib.ts';
-import { Alert, Loading, StatusBadge, Tag } from '../ui.tsx';
+import { Alert, Empty, Loading, PageHead, StatusBadge, Tag } from '../ui.tsx';
 
 export function Orders() {
   const [params, setParams] = useSearchParams();
@@ -35,7 +35,7 @@ export function Orders() {
 
   return (
     <>
-      <div className="page-head"><h1>Ordens de serviço</h1><Link className="btn primary" to="/ordens/nova"><Plus aria-hidden />Nova ordem</Link></div>
+      <PageHead title="Ordens de serviço"><Link className="btn" to="/esquecidos">Aparelhos esquecidos</Link></PageHead>
       <div className="search"><Search aria-hidden /><input type="search" aria-label="Buscar ordens" placeholder="Número, cliente, telefone ou aparelho"
         value={term} onChange={(e) => setTerm(e.target.value)} /></div>
       <div className="filters" role="group" aria-label="Filtrar ordens">
@@ -47,10 +47,10 @@ export function Orders() {
       {!data ? <Loading error={error} retry={reload} /> : data.orders.length ? (
         <div aria-busy={loading}><OrderTable orders={data.orders} /></div>
       ) : (
-        <div className="empty">
+        <Empty icon={<ClipboardList />}>
           <p>{q ? `Nada encontrado para “${q}” nesta situação.` : mine ? 'Nenhuma ordem sob sua responsabilidade aqui.' : 'Nenhuma ordem por aqui.'}</p>
           {!q && !mine && status === 'open' && <Link className="btn" to="/ordens/nova">Receber um aparelho</Link>}
-        </div>
+        </Empty>
       )}
       <Alert error={more.error} />
       {data?.hasMore && <button className="btn" disabled={more.busy || loading} onClick={() => more.run(async () => {

@@ -1,5 +1,7 @@
 # Bancada
 
+[![Testes](../../actions/workflows/testes.yml/badge.svg)](../../actions/workflows/testes.yml)
+
 Ordem de serviço para assistências técnicas de celular, informática e eletrônicos. A loja registra o aparelho e monta o orçamento; o cliente acompanha e aprova por um link, sem criar conta.
 
 ![Lista de ordens de serviço](docs/ordens.png)
@@ -23,7 +25,11 @@ Ordem de serviço para assistências técnicas de celular, informática e eletr�
 - Pagamentos com sinal, devolução e estorno; fechamento de caixa por dia
 - Lista de clientes que levaram o aparelho e ainda devem
 - Leitor de código de barras na venda e na entrada de estoque
-- Venda de balcão, com baixa no estoque e entrada no caixa
+- Venda de balcão, com pagamento dividido, baixa no estoque e entrada no caixa
+- Entrada de estoque pelo XML da nota do fornecedor, com custo real e parcelas
+- Contagem de estoque com o leitor, mostrando as diferenças antes de ajustar
+- Contas a pagar, com repetição mensal e aviso antes do vencimento
+- Taxa da maquininha descontada do lucro
 - Despesas no caixa e lucro do período nos relatórios
 - Serviços com preço pronto, que já trazem a peça para o orçamento
 - Estoque de peças, com baixa quando o conserto começa e aviso de reposição
@@ -37,8 +43,12 @@ Ordem de serviço para assistências técnicas de celular, informática e eletr�
 - Etiqueta com QR Code, que abre a ordem na câmera do celular
 - Impressão da ordem, com condições e assinaturas
 - Fotos do aparelho na entrada e na saída, visíveis ao cliente no link
-- Cadastro de clientes
+- Aviso de telefone já cadastrado e junção de cadastros repetidos
+- Histórico do aparelho pelo IMEI ou número de série, com a garantia
+- Lista de aparelhos prontos há 30, 60 e 90 dias que ninguém buscou
 - Cadastro de funcionários, com acesso de administrador ou técnico
+- Registro de quem mudou preços, percentuais e ajustes
+- Cor do sistema à escolha da loja, também na página do cliente
 - Código de recuperação para o administrador que esquecer a senha
 
 ## Testar com dados fictícios
@@ -68,7 +78,7 @@ No primeiro acesso, crie a conta de administrador.
 
 ### Celular e etiquetas
 
-Em **Ajustes**, ligue o acesso de celulares na rede da loja. O QR Code da etiqueta passa a abrir a ordem em qualquer celular do mesmo Wi-Fi, depois de entrar com e-mail e senha. Use só na rede da equipe, porque sem HTTPS a senha trafega sem proteção, e reserve o endereço do computador no roteador: se ele mudar, as etiquetas já impressas deixam de abrir.
+Em **Ajustes > Celulares**, ligue o acesso pela rede da loja. O QR Code da etiqueta passa a abrir a ordem em qualquer celular do mesmo Wi-Fi, depois de entrar com e-mail e senha. Use só na rede da equipe, porque sem HTTPS a senha trafega sem proteção, e reserve o endereço do computador no roteador: se ele mudar, as etiquetas já impressas deixam de abrir.
 
 ## Rodar em um servidor
 
@@ -87,11 +97,11 @@ Crie a conta de administrador antes de abrir o sistema para a internet, porque a
 | `BACKUP_DIR` | `data/backups` | Pasta das cópias diárias |
 | `TZ` | fuso do computador | Em servidor na nuvem, use `America/Sao_Paulo` para o dia do caixa virar na hora certa |
 
-Para os clientes abrirem o link, publique o sistema atrás de um proxy com HTTPS (Caddy ou Nginx, por exemplo) que envie `X-Forwarded-Proto`, e informe o endereço em **Ajustes**.
+Para os clientes abrirem o link, publique o sistema atrás de um proxy com HTTPS (Caddy ou Nginx, por exemplo) que envie `X-Forwarded-Proto`, e informe o endereço em **Ajustes > Loja**.
 
-Todos os dados, inclusive as fotos, ficam na pasta `data` (no programa instalado, `%LOCALAPPDATA%\Bancada`). Enquanto está ligado, o sistema faz uma cópia por dia em `data/backups` (no programa instalado, `%LOCALAPPDATA%\Programs\Bancada\backups`) e guarda as 7 últimas. Em **Ajustes**, escolha uma pasta para a segunda cópia, como um pendrive ou a pasta do OneDrive.
+Todos os dados, inclusive as fotos, ficam na pasta `data` (no programa instalado, `%LOCALAPPDATA%\Bancada`). Enquanto está ligado, o sistema faz uma cópia por dia em `data/backups` (no programa instalado, `%LOCALAPPDATA%\Programs\Bancada\backups`) e guarda as 7 últimas. Em **Ajustes > Backup**, escolha uma pasta para a segunda cópia, como um pendrive ou a pasta do OneDrive.
 
-Para restaurar, use **Ajustes**. Os dados atuais são guardados antes da troca, e a senha de um aparelho já entregue pode continuar nas cópias antigas até elas saírem da lista. Se o sistema nem abrir, pare o servidor, guarde os arquivos `bancada.db`, `bancada.db-wal` e `bancada.db-shm` em outra pasta e copie o backup escolhido com o nome `bancada.db`.
+Para restaurar, use **Ajustes > Backup**. Os dados atuais são guardados antes da troca, e a senha de um aparelho já entregue pode continuar nas cópias antigas até elas saírem da lista. Se o sistema nem abrir, pare o servidor, guarde os arquivos `bancada.db`, `bancada.db-wal` e `bancada.db-shm` em outra pasta e copie o backup escolhido com o nome `bancada.db`.
 
 ## Desenvolvimento
 
@@ -101,6 +111,8 @@ npm run dev   # interface em http://localhost:5173, API na porta 4180
 npm test
 ```
 
+Os testes também rodam no GitHub a cada envio, no Windows e no Linux.
+
 Para gerar o instalador, use `npm run instalador` no Windows de 64 bits com Node.js 26. O arquivo sai em `release/Bancada-Instalador.exe`, com tudo embutido.
 
 React e TypeScript na interface, Hono no servidor e o SQLite embutido no Node. As regras de situação e orçamento ficam em `shared/domain.ts`; estoque, caixa e relatórios, em `server/management.ts`; a planilha, em `server/export.ts`; os textos do WhatsApp, em `shared/messages.ts`; o Pix, em `shared/pix.ts`; o instalador do Windows, em `server/desktop.ts` e `build/instalador.ts`; a janela do programa, em `build/programa/Bancada.cs`.
@@ -108,6 +120,6 @@ React e TypeScript na interface, Hono no servidor e o SQLite embutido no Node. A
 ## Limites atuais
 
 - Uma loja por instalação
-- Não emite nota fiscal nem processa cartão
+- Não emite nota fiscal nem processa cartão. A nota do fornecedor é só lida
 - O Pix não tem confirmação automática: a loja confere no banco e registra o pagamento
 - O nome digitado na aprovação é um registro simples, não uma assinatura eletrônica

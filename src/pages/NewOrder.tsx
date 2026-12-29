@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
-import type { Customer, Unlock } from '../../shared/domain.ts';
+import { type Customer, phoneKey, type Unlock } from '../../shared/domain.ts';
 import { useSession } from '../App.tsx';
 import { api, ApiError, centsToInput, formValues, readMoney, uploadPhotos, useAction, useGet } from '../lib.ts';
-import { Alert, Field, Loading } from '../ui.tsx';
+import { Alert, Field, Loading, PageHead } from '../ui.tsx';
 import { ChecklistFields, readChecklist } from './Checklist.tsx';
 import { DeviceFields } from './DeviceFields.tsx';
 import { PendingPhotos } from './Photos.tsx';
@@ -31,16 +31,16 @@ function OrderForm({ initial = null }: { initial?: Customer | null }) {
     <form className="stack" onSubmit={(e) => {
       e.preventDefault();
       const values = formValues(e.currentTarget);
-      const { name, phone, dueDate, technicianId, diagnosticFeeCents: _fee, ...device } = values;
+      const { name, phone, samePhone, dueDate, technicianId, diagnosticFeeCents: _fee, ...device } = values;
       void run(async () => {
-        const body = { ...device, checklist: readChecklist(values), unlock: checkUnlock(unlock), diagnosticFeeCents: readMoney(values, 'diagnosticFeeCents'), dueDate: dueDate || null, technicianId: technicianId ? Number(technicianId) : null, ...(customer ? { customerId: customer.id } : { customer: { name, phone } }) };
+        const body = { ...device, checklist: readChecklist(values), unlock: checkUnlock(unlock), diagnosticFeeCents: readMoney(values, 'diagnosticFeeCents'), dueDate: dueDate || null, technicianId: technicianId ? Number(technicianId) : null, ...(customer ? { customerId: customer.id } : { customer: { name, phone }, samePhone: samePhone === 'on' }) };
         const { id } = await api<{ id: number }>('POST', '/orders', body);
         // A ordem já existe: uma falha nas fotos não pode levar a abri-la de novo.
         const photoError = await uploadPhotos(id, 'in', photos, true).then(() => undefined, (e: unknown) => (e instanceof ApiError ? e.message : 'erro inesperado.'));
         void navigate(`/ordens/${id}`, { state: { photoError } });
       });
     }}>
-      <div className="page-head"><h1>Nova ordem</h1></div>
+      <PageHead title="Nova ordem" subtitle="Só cliente, tipo de aparelho e defeito são obrigatórios." />
       <section className="card stack">
         <h2>Cliente</h2>
         {customer ? (
@@ -60,13 +60,15 @@ function OrderForm({ initial = null }: { initial?: Customer | null }) {
           hint="Cobrada só se o cliente recusar o orçamento. Avise antes de receber o aparelho." error={error} /></div></section>
       <PendingPhotos photos={photos} onChange={setPhotos} />
       <Alert error={error} />
-      <div><button className="btn primary" disabled={busy}>Abrir ordem</button></div>
+      <div><button className="btn primary big" disabled={busy}>Abrir ordem</button></div>
     </form>
   );
 }
 
 function CustomerPicker({ error, onPick }: { error: Parameters<typeof Field>[0]['error']; onPick: (c: Customer) => void }) {
   const [name, setName] = useState('');
+  const [phone, setPhone] = useState('');
+  const [owners, setOwners] = useState<Pick<Customer, 'id' | 'name' | 'phone'>[]>([]);
   const [matches, setMatches] = useState<Customer[]>([]);
   useEffect(() => {
     let current = true;
@@ -76,13 +78,25 @@ function CustomerPicker({ error, onPick }: { error: Parameters<typeof Field>[0][
     }, 200);
     return () => { current = false; clearTimeout(timer); };
   }, [name]);
+  useEffect(() => {
+    let current = true;
+    const timer = setTimeout(async () => {
+      const found = phoneKey(phone).length < 10 ? [] : await api<typeof owners>('GET', `/customers/by-phone?phone=${encodeURIComponent(phone)}`).catch(() => []);
+      if (current) setOwners(found);
+    }, 200);
+    return () => { current = false; clearTimeout(timer); };
+  }, [phone]);
+  const pick = async (id: number) => { const found = await api<{ customer: Customer }>('GET', `/customers/${id}`).catch(() => null); if (found) onPick(found.customer); };
   return (
     <>
       <div className="grid">
         <Field label="Nome" name="name" required maxLength={120} autoComplete="off" value={name} onChange={(e) => setName(e.target.value)}
           hint="Clientes já cadastrados aparecem abaixo" error={error} errorKey="customer.name" />
-        <Field label="Telefone com DDD" name="phone" type="tel" required maxLength={30} autoComplete="off" error={error} errorKey="customer.phone" />
+        <Field label="Telefone com DDD" name="phone" type="tel" required maxLength={30} autoComplete="off" value={phone} onChange={(e) => setPhone(e.target.value)} error={error} errorKey="customer.phone" />
       </div>
+      {owners.length > 0 && <div className="note stack tight" role="status"><p>Este telefone já está cadastrado. É a mesma pessoa?</p>
+        <div className="actions">{owners.slice(0, 5).map((c) => <button key={c.id} type="button" className="btn" onClick={() => void pick(c.id)}>Usar o cadastro de {c.name}</button>)}</div>
+        <label className="check"><input type="checkbox" name="samePhone" />Não, é outra pessoa com o mesmo telefone</label></div>}
       {matches.length > 0 && <ul className="matches" aria-label="Clientes encontrados">{matches.map((c) => (
         <li key={c.id}><button type="button" onClick={() => onPick(c)}><strong>{c.name}</strong> {c.phone}</button></li>
       ))}</ul>}

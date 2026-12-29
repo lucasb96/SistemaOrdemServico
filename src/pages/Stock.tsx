@@ -1,9 +1,9 @@
-import { ScanBarcode, Search, Trash2 } from 'lucide-react';
+import { Boxes, ClipboardCheck, FileUp, Plus, ScanBarcode, Search, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { money, type Part, type StockMovement } from '../../shared/domain.ts';
 import { api, ApiError, centsToInput, formatDateTime, formValues, osNumber, readMoney, useAction, useGet } from '../lib.ts';
-import { Alert, Field, Loading } from '../ui.tsx';
+import { Alert, Empty, Field, Loading, PageHead } from '../ui.tsx';
 import { CodeField, findByCode } from './Scan.tsx';
 
 const isLow = (p: Part) => p.active && p.quantity <= p.minQuantity;
@@ -18,7 +18,7 @@ export function Stock() {
   const shown = data?.filter((p) => (!onlyLow || isLow(p)) && `${p.name} ${p.sku}`.toLowerCase().includes(term.trim().toLowerCase()));
   return (
     <>
-      <div className="page-head"><h1>Estoque</h1>{open !== 'new' && open !== 'entry' && <div className="actions"><button className="btn" onClick={() => setOpen('entry')}><ScanBarcode aria-hidden />Dar entrada</button><button className="btn primary" onClick={() => { setNewCode(''); setOpen('new'); }}>Cadastrar peça</button></div>}</div>
+      <PageHead title="Peças e produtos">{open !== 'new' && open !== 'entry' && <><Link className="btn" to="/estoque/contagem"><ClipboardCheck aria-hidden />Contar</Link><Link className="btn" to="/estoque/nota"><FileUp aria-hidden />Importar nota</Link><button className="btn" onClick={() => setOpen('entry')}><ScanBarcode aria-hidden />Dar entrada</button><button className="btn primary" onClick={() => { setNewCode(''); setOpen('new'); }}><Plus aria-hidden />Cadastrar peça</button></>}</PageHead>
       {open === 'entry' && <Entry parts={data} onClose={() => setOpen(null)} onSaved={reload} onUnknown={(code) => { setNewCode(code); setOpen('new'); }} />}
       {open === 'new' && <PartForm code={newCode} onClose={() => setOpen(null)} onSaved={async () => { await reload(); setOpen(null); }} />}
       <div className="search"><Search aria-hidden /><input type="search" aria-label="Buscar peças" placeholder="Nome ou código" value={term} onChange={(e) => setTerm(e.target.value)}
@@ -30,7 +30,7 @@ export function Stock() {
           {!p.active ? <span className="status">Fora de uso</span> : isLow(p) && <span className="status s-awaiting_approval">Repor</span>}
           <strong className="total" aria-label={`${p.quantity} em estoque`}>{p.quantity}</strong>
           <button className="btn" onClick={() => setOpen(p.id)} aria-label={`Abrir ${p.name}`}>Abrir</button></>}</li>
-      ))}</ul> : <div className="empty"><p>{data?.length ? 'Nenhuma peça encontrada.' : 'Cadastre as peças que você costuma usar nos consertos.'}</p></div>}
+      ))}</ul> : <Empty icon={<Boxes />}><p>{data?.length ? 'Nenhuma peça encontrada.' : 'Cadastre as peças que você costuma usar nos consertos, ou importe a nota do fornecedor.'}</p></Empty>}
     </>
   );
 }
@@ -40,9 +40,7 @@ interface EntryRow { part: Part; quantity: string }
 function Entry({ parts, onClose, onSaved, onUnknown }: { parts: Part[] | undefined; onClose: () => void; onSaved: () => Promise<void>; onUnknown: (code: string) => void }) {
   const { busy, error, run } = useAction();
   const [rows, setRows] = useState<EntryRow[]>([]);
-  const [done, setDone] = useState('');
   const add = (part: Part) => {
-    setDone('');
     setRows((all) => (all.some((r) => r.part.id === part.id)
       ? all.map((r) => (r.part.id === part.id ? { ...r, quantity: String((Number(r.quantity) || 0) + 1) } : r)) : [...all, { part, quantity: '1' }]));
   };
@@ -54,9 +52,9 @@ function Entry({ parts, onClose, onSaved, onUnknown }: { parts: Part[] | undefin
       const { reason } = formValues(e.currentTarget);
       void run(async () => {
         await api('POST', '/parts/entries', { reason, items: rows.map((r) => ({ partId: r.part.id, quantity: Number(r.quantity) })) });
-        setRows([]); setDone(units === 1 ? 'Entrada de 1 unidade registrada' : `Entrada de ${units} unidades registrada`);
+        setRows([]);
         await onSaved();
-      });
+      }, units === 1 ? 'Entrada de 1 unidade registrada' : `Entrada de ${units} unidades registrada`);
     }}>
       <h2>Dar entrada</h2>
       <div className="grid"><CodeField parts={parts} onFound={add} notFound={(code) => (rows.length ? 'Registre esta entrada e depois cadastre a peça.' : <button type="button" className="link" onClick={() => onUnknown(code)}>Cadastrar com este código</button>)} />
@@ -69,7 +67,7 @@ function Entry({ parts, onClose, onSaved, onUnknown }: { parts: Part[] | undefin
       ))}</ul>}
       <div className="half"><Field label="Motivo" name="reason" required maxLength={200} defaultValue="Compra" error={error} /></div>
       <Alert error={error} />
-      <div className="actions"><button className="btn primary" disabled={busy || !valid}>Registrar entrada</button><button type="button" className="btn" onClick={() => { if (!rows.length || confirm('Descartar esta entrada?')) onClose(); }}>Fechar</button><span className="muted" role="status">{done}</span></div>
+      <div className="actions"><button className="btn primary" disabled={busy || !valid}>Registrar entrada</button><button type="button" className="btn" onClick={() => { if (!rows.length || confirm('Descartar esta entrada?')) onClose(); }}>Fechar</button></div>
       <p className="muted">O gasto com a compra é registrado à parte, no Caixa.</p>
     </form>
   );
@@ -81,7 +79,7 @@ function PartForm({ part, code, onClose, onSaved }: { part?: Part; code?: string
     const body = { name: values.name, sku: values.sku, minQuantity: Number(values.minQuantity), costCents: readMoney(values, 'costCents'), priceCents: readMoney(values, 'priceCents'), active };
     await (part ? api('PUT', `/parts/${part.id}`, body) : api('POST', '/parts', { ...body, quantity: Number(values.quantity) }));
     await onSaved();
-  });
+  }, 'Peça salva');
   return (
     <form className={part ? 'stack' : 'card stack'} onSubmit={(e) => { e.preventDefault(); void save(formValues(e.currentTarget), part?.active ?? true); }}>
       {!part && <h2>Nova peça</h2>}
@@ -119,7 +117,7 @@ function PartDetail({ part, onClose, onSaved }: { part: Part; onClose: () => voi
           await api('POST', `/parts/${part.id}/movements`, { delta: sign * quantity, reason: values.reason });
           form.reset();
           await Promise.all([onSaved(), history.reload()]);
-        });
+        }, 'Movimento registrado');
       }}>
         <div className="grid">
           <Field label="Quantidade" name="delta" type="number" min={1} required error={error} />

@@ -1,16 +1,14 @@
-import { Check } from 'lucide-react';
 import { useEffect } from 'react';
 import { useParams } from 'react-router';
 import { type PublicOrder, STAGE_LABEL, STATUS_LABEL, type Status, totalCents } from '../../shared/domain.ts';
 import { api, feeText, formatDate, formatDateTime, formValues, money, osNumber, useAction, useGet, whatsappUrl } from '../lib.ts';
-import { Alert, Field, Loading, Tag } from '../ui.tsx';
+import { applyTheme } from '../theme.ts';
+import { Alert, Field, Loading, Steps, Tag } from '../ui.tsx';
 import { PixBox } from '../Qr.tsx';
 import { ChecklistView } from './Checklist.tsx';
 import { ItemList } from './Order.tsx';
 import { PhotoGrid } from './Photos.tsx';
 
-const STEPS = ['Recebido', 'Em análise', 'Orçamento', 'Conserto', 'Pronto', 'Entregue'];
-const STEP_OF: Record<Status, number> = { received: 0, diagnosing: 1, awaiting_approval: 2, approved: 2, rejected: 2, waiting_part: 3, repairing: 3, ready: 4, delivered: 5, canceled: -1 };
 const HEADLINE: Record<Status, string> = {
   received: 'Recebemos seu aparelho', diagnosing: 'Estamos analisando seu aparelho', awaiting_approval: 'Seu orçamento está pronto',
   approved: 'Orçamento aprovado', rejected: 'Orçamento recusado', waiting_part: 'Aguardando a chegada de uma peça', repairing: 'Seu aparelho está em conserto',
@@ -23,18 +21,16 @@ export function Track() {
   const { data: o, error, reload } = useGet<PublicOrder>(path);
   const { busy, error: actionError, run } = useAction();
   useEffect(() => { if (o) document.title = `Ordem ${osNumber(o.id)} | ${o.shop.name}`; }, [o]);
+  const color = o?.shop.themeColor;
+  useEffect(() => { if (color) applyTheme(color); }, [color]);
   if (!o) return <Loading error={error} retry={reload} />;
-  const step = STEP_OF[o.status];
   return (
     <div className="track">
       <header><strong>{o.shop.name}</strong><Tag id={o.id} /></header>
       <main className="stack">
         <div><p className="muted">Olá, {o.firstName}</p><h1>{HEADLINE[o.status]}</h1>
           <p>{o.device}{o.dueDate && !['delivered', 'canceled', 'ready'].includes(o.status) && `, previsão para ${formatDate(o.dueDate)}`}</p></div>
-        {step >= 0 && <ol className="steps">{STEPS.map((label, i) => (
-          <li key={label} className={i < step || step === 5 ? 'done' : i === step ? 'now' : ''} aria-current={i === step ? 'step' : undefined}>
-            <span aria-hidden>{(i < step || step === 5) && <Check />}</span>{label}</li>
-        ))}</ol>}
+        <Steps status={o.status} />
         {o.quoteStatus !== 'none' && (
           <section className="card stack">
             <h2>Orçamento</h2>

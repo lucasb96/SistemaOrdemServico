@@ -54,18 +54,22 @@ export function useGet<T>(path: string) {
   return { data: state.data, error: state.error, loading: state.path !== path, reload, setData };
 }
 
-/** Executa uma ação de cada vez, guardando o erro para exibir. */
+/** Mostra um aviso curto no canto da tela. Quem desenha é o Toaster, em ui.tsx. */
+export const toast = (message: string) => window.dispatchEvent(new CustomEvent('toast', { detail: message }));
+
+/** Executa uma ação de cada vez, guardando o erro para exibir. `success` vira um aviso quando dá certo. */
 export function useAction() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
   const running = useRef(false);
-  const run = useCallback(async (action: () => Promise<unknown>) => {
+  const run = useCallback(async (action: () => Promise<unknown>, success?: string) => {
     if (running.current) return false;
     running.current = true;
     setBusy(true);
     setError(null);
     try {
       await action();
+      if (success) toast(success);
       return true;
     } catch (e) {
       setError(asError(e));
@@ -142,7 +146,7 @@ export const formatDate = (iso: string) =>
 export const formatDateTime = (iso: string) =>
   new Date(iso).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 /** Dias inteiros entre a data e hoje, pelo calendário. */
-const daysSince = (iso: string) => {
+export const daysSince = (iso: string) => {
   const then = new Date(iso.length === 10 ? `${iso}T00:00:00` : iso);
   return Math.round((new Date().setHours(0, 0, 0, 0) - then.setHours(0, 0, 0, 0)) / 86_400_000);
 };
@@ -166,14 +170,14 @@ export function whatsappUrl(phone: string, message: string) {
   return `https://wa.me/${digits.length <= 11 ? `55${digits}` : digits}?text=${encodeURIComponent(message)}`;
 }
 export const trackingUrl = (shop: Shop, token: string) => `${shop.publicUrl || location.origin}/acompanhar/${token}`;
-const KIND_OF: Partial<Record<Status, MessageKind>> = { awaiting_approval: 'quote', waiting_part: 'part', ready: 'ready' };
+export const KIND_OF: Partial<Record<Status, MessageKind>> = { awaiting_approval: 'quote', waiting_part: 'part', ready: 'ready' };
 /** Mensagem pronta para o WhatsApp, com os textos de Ajustes. O link só vai junto quando o cliente consegue abri-lo. */
-export function orderMessage(shop: Shop, o: { id: number; token: string; status: Status; customerName: string; deviceType: string; brand: string; model: string }, kind: MessageKind = KIND_OF[o.status] ?? 'update', cents = 0) {
-  const text = fillMessage(shop.messages[kind], { cliente: o.customerName.split(/\s+/)[0]!, loja: shop.name, ordem: osNumber(o.id), aparelho: deviceName(o), valor: money(cents) });
+export function orderMessage(shop: Shop, o: { id: number; token: string; status: Status; customerName: string; deviceType: string; brand: string; model: string }, kind: MessageKind = KIND_OF[o.status] ?? 'update', cents = 0, days = 0) {
+  const text = fillMessage(shop.messages[kind], { cliente: o.customerName.split(/\s+/)[0]!, loja: shop.name, ordem: osNumber(o.id), aparelho: deviceName(o), valor: money(cents), dias: String(days) });
   if (kind === 'review') return shop.reviewUrl ? `${text} ${shop.reviewUrl}` : text;
   const url = trackingUrl(shop, o.token);
   if (isLocalUrl(url)) return text;
-  const label = kind === 'quote' ? 'Veja e responda aqui' : kind === 'ready' ? 'Detalhes' : kind === 'debt' ? (shop.pixKey ? 'Detalhes e Pix' : 'Detalhes') : 'Acompanhe por aqui';
+  const label = kind === 'quote' ? 'Veja e responda aqui' : kind === 'ready' || kind === 'forgotten' ? 'Detalhes' : kind === 'debt' ? (shop.pixKey ? 'Detalhes e Pix' : 'Detalhes') : 'Acompanhe por aqui';
   return `${text} ${label}: ${url}`;
 }
 export const formValues = (form: HTMLFormElement) => Object.fromEntries(new FormData(form)) as Record<string, string>;

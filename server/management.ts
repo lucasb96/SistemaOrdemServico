@@ -3,11 +3,15 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { Hono } from 'hono';
 import { z } from 'zod';
 import {
-  type CashDay, cashTotals, type Dashboard, type DashboardOrder, type DashboardPart, type OpenBalance, dueCents, type Item, METHOD_LABEL, METHODS, money, type OrderDetail, type Part, type Payment, QUOTE_WAIT_DAYS, type QuoteStatus,
-  type Report, signedCents, type Status, type StockMovement, totalCents, type User,
+  BILL_WARNING_DAYS, cardFee, type CashDay, cashTotals, type Dashboard, type DashboardOrder, type DashboardPart, type OpenBalance, dueCents, type Item, METHOD_LABEL, METHODS, money, type OrderDetail, type Part, type Payment, QUOTE_WAIT_DAYS, type QuoteStatus,
+  type Report, type Shop, signedCents, type Status, type StockMovement, totalCents, type User,
 } from '../shared/domain.ts';
+import { type Audit, describeChanges } from './audit.ts';
+import { openBills } from './bills.ts';
 import { transaction } from './db.ts';
-import { expensesOf, isDayClosed, registerExpenseRoutes, registerSalesRoutes, salesOf } from './sales.ts';
+import { forgottenOrders } from './followup.ts';
+import { checkCode } from './inventory.ts';
+import { expensesOf, isDayClosed, registerExpenseRoutes, registerSalesRoutes, salesOf, yesNo } from './sales.ts';
 import { addDays, body, cents, dayStart, fail, idParam, localDay, now, queries, required, text } from './http.ts';
 
 type Env = { Variables: { user: User } };
@@ -17,12 +21,15 @@ interface Deps {
   orderDetail: (id: number) => OrderDetail;
   itemsOf: (id: number) => Item[];
   summary: string;
+  audit: Audit;
+  shop: () => Shop;
   addEvent: (orderId: number, userId: number | null, message: string, isPublic: boolean) => void;
 }
 
 const PAYMENT = `SELECT p.id, p.order_id orderId, p.kind, p.method, p.amount_cents amountCents, p.day, p.created_at createdAt,
   p.voided_at IS NOT NULL voided, u.name author FROM payments p JOIN users u ON u.id = p.user_id`;
 const PART = `SELECT id, name, sku, quantity, min_quantity minQuantity, cost_cents costCents, price_cents priceCents, active FROM parts`;
+const br = (d: string) => d.split('-').reverse().join('/');
 const day = z.iso.date('Data inválida.');
 export const periodSchema = z.object({ from: day, to: day }).refine((v) => v.from <= v.to, 'A data inicial deve vir antes da final.');
 
@@ -69,10 +76,10 @@ export function openBalances(db: DatabaseSync): OpenBalance[] {
     .filter((o) => o.balanceCents !== 0);
 }
 
-export function registerStaffRoutes(api: Hono<Env>, db: DatabaseSync, { orderRow, orderDetail, itemsOf, summary, addEvent }: Deps) {
+export function registerStaffRoutes(api: Hono<Env>, db: DatabaseSync, { orderRow, orderDetail, itemsOf, summary, addEvent, audit, shop }: Deps) {
   const { all, get, run } = queries(db);
   const isClosed = (d: string) => isDayClosed(db, d);
-  registerSalesRoutes(api, db);
+  registerSalesRoutes(api, db, audit, shop);
 
   // ---------- Painel do dia ----------
   api.get('/dashboard', (c) => {
@@ -82,7 +89,10 @@ export function registerStaffRoutes(api: Hono<Env>, db: DatabaseSync, { orderRow
     const debts = openBalances(db).filter((o) => o.balanceCents > 0);
     // Quem espera peça tem um grupo próprio, que mostra o motivo da espera.
     const working = "o.status NOT IN ('waiting_part', 'ready', 'delivered', 'canceled')";
+    const soon = c.var.user.role === 'admin' ? openBills(db).filter((b) => b.due <= addDays(today, BILL_WARNING_DAYS)) : null;
     const result: Dashboard = {
+      forgotten: forgottenOrders(db, summary).length,
+      bills: soon && { count: soon.length, cents: soon.reduce((n, b) => n + b.amountCents, 0), late: soon.filter((b) => b.due < today).length },
       debts: { count: debts.length, cents: debts.reduce((n, o) => n + o.balanceCents, 0) },
       parts: orders<DashboardPart>('o.part_description partDescription, o.part_supplier partSupplier, o.part_eta', "o.status = 'waiting_part'"),
       late: orders('o.due_date', `${working} AND o.due_date < ?`, today),
@@ -109,8 +119,9 @@ export function registerStaffRoutes(api: Hono<Env>, db: DatabaseSync, { orderRow
       if (v.kind === 'payment' && v.amountCents > balance)
         fail(409, balance > 0 ? `O valor passa do saldo em aberto, que é ${money(balance)}.` : 'Esta ordem não tem saldo em aberto. Monte o orçamento antes de receber.');
       if (v.kind === 'refund' && v.amountCents > paid) fail(409, `Só é possível devolver o que foi pago: ${money(paid)}.`);
-      run('INSERT INTO payments (order_id, user_id, kind, method, amount_cents, day, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-        id, c.var.user.id, v.kind, v.method, v.amountCents, today, now());
+      run('INSERT INTO payments (order_id, user_id, kind, method, amount_cents, fee_cents, day, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        // Na devolução a operadora também desfaz a taxa.
+        id, c.var.user.id, v.kind, v.method, v.amountCents, cardFee(shop(), v.method, v.amountCents) * (v.kind === 'refund' ? -1 : 1), today, now());
       addEvent(id, c.var.user.id, `${v.kind === 'payment' ? 'Pagamento' : 'Devolução'} de ${money(v.amountCents)}, ${METHOD_LABEL[v.method]}`, false);
     });
     return c.json(orderDetail(id), 201);
@@ -134,11 +145,6 @@ export function registerStaffRoutes(api: Hono<Env>, db: DatabaseSync, { orderRow
   const partSchema = z.object({
     name: required(200), sku: text(60).default(''), minQuantity: z.int().min(0).max(99999), costCents: cents, priceCents: cents, active: z.boolean().default(true),
   });
-  /** Com dois cadastros no mesmo código, o leitor não saberia qual escolher. */
-  const checkCode = (sku: string, id = 0) => {
-    const other = sku && get<{ name: string }>('SELECT name FROM parts WHERE active = 1 AND id <> ? AND sku = ? COLLATE NOCASE', id, sku);
-    if (other) fail(409, `O código ${sku} já está em ${other.name}.`);
-  };
   const quantity = z.int().min(-99999).max(99999);
   const move = (partId: number, userId: number, delta: number, reason: string) =>
     run('INSERT INTO stock_movements (part_id, user_id, delta, reason, created_at) VALUES (?, ?, ?, ?, ?)', partId, userId, delta, reason, now());
@@ -146,7 +152,7 @@ export function registerStaffRoutes(api: Hono<Env>, db: DatabaseSync, { orderRow
   api.get('/parts', (c) => c.json(all<Part>(`${PART} ORDER BY active DESC, name COLLATE NOCASE`).map((p) => ({ ...p, active: Boolean(p.active) }))));
   api.post('/parts', async (c) => {
     const v = await body(c, partSchema.extend({ quantity: quantity.min(0) }));
-    checkCode(v.sku);
+    checkCode(db, v.sku);
     const id = transaction(db, () => {
       const partId = Number(run('INSERT INTO parts (name, sku, quantity, min_quantity, cost_cents, price_cents) VALUES (?, ?, ?, ?, ?, ?)',
         v.name, v.sku, v.quantity, v.minQuantity, v.costCents, v.priceCents).lastInsertRowid);
@@ -157,12 +163,14 @@ export function registerStaffRoutes(api: Hono<Env>, db: DatabaseSync, { orderRow
   });
   api.put('/parts/:id', async (c) => {
     const v = await body(c, partSchema);
-    const before = get<{ sku: string; active: number }>('SELECT sku, active FROM parts WHERE id = ?', idParam(c));
+    const row = get<Omit<Part, 'id' | 'quantity'>>('SELECT name, sku, min_quantity minQuantity, cost_cents costCents, price_cents priceCents, active FROM parts WHERE id = ?', idParam(c)) ?? fail(404, 'Peça não encontrada.');
+    const before = { ...row, active: Boolean(row.active) };
     // Repetições antigas não impedem de mudar o preço ou o nome.
-    if (v.active && before && (before.sku !== v.sku || !before.active)) checkCode(v.sku, idParam(c));
-    const { changes } = run('UPDATE parts SET name = ?, sku = ?, min_quantity = ?, cost_cents = ?, price_cents = ?, active = ? WHERE id = ?',
+    if (v.active && (before.sku !== v.sku || !before.active)) checkCode(db, v.sku, idParam(c));
+    run('UPDATE parts SET name = ?, sku = ?, min_quantity = ?, cost_cents = ?, price_cents = ?, active = ? WHERE id = ?',
       v.name, v.sku, v.minQuantity, v.costCents, v.priceCents, v.active ? 1 : 0, idParam(c));
-    if (!changes) fail(404, 'Peça não encontrada.');
+    const changed = describeChanges(before, v, { name: ['Nome'], sku: ['Código'], costCents: ['Custo', money], priceCents: ['Preço', money], minQuantity: ['Aviso de reposição'], active: ['Em uso', yesNo] });
+    if (changed) audit(c.var.user.id, 'stock', `${before.name}: ${changed}`);
     return c.json({ ok: true });
   });
   /** Entrada de várias peças de uma vez, como na conferência de uma compra com o leitor de código. */
@@ -196,7 +204,7 @@ export function registerStaffRoutes(api: Hono<Env>, db: DatabaseSync, { orderRow
 }
 
 /** Devolve a função que monta o relatório, usada também na planilha. */
-export function registerAdminRoutes(api: Hono<Env>, db: DatabaseSync) {
+export function registerAdminRoutes(api: Hono<Env>, db: DatabaseSync, audit: Audit) {
   const { all, get, run } = queries(db);
 
   // ---------- Caixa ----------
@@ -220,16 +228,17 @@ export function registerAdminRoutes(api: Hono<Env>, db: DatabaseSync) {
       const expected = v.openingCents + cashTotals(current, 'cash').balance;
       run('INSERT INTO cash_closings (day, user_id, opening_cents, expected_cents, counted_cents, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
         d, c.var.user.id, v.openingCents, expected, v.countedCents, v.note, now());
+      audit(c.var.user.id, 'money', `Caixa de ${br(d)} fechado: ${money(v.countedCents)} contados, ${money(expected)} esperados`);
     });
     return c.json(cashDay(d), 201);
   });
   api.delete('/admin/cash/:day/closing', (c) => {
     const d = day.parse(c.req.param('day'));
-    run('DELETE FROM cash_closings WHERE day = ?', d);
+    if (run('DELETE FROM cash_closings WHERE day = ?', d).changes) audit(c.var.user.id, 'money', `Caixa de ${br(d)} reaberto`);
     return c.json(cashDay(d));
   });
 
-  registerExpenseRoutes(api, db, cashDay);
+  registerExpenseRoutes(api, db, audit, cashDay);
 
   // ---------- Relatórios ----------
   api.get('/admin/reports', (c) => {
@@ -251,8 +260,10 @@ export function registerAdminRoutes(api: Hono<Env>, db: DatabaseSync) {
         WHERE ${delivered} AND o.quote_status = 'rejected'`, ...range)!.n,
       received: all(`SELECT method, SUM(cents) cents FROM (
           SELECT method, CASE kind WHEN 'refund' THEN -amount_cents ELSE amount_cents END cents FROM payments WHERE voided_at IS NULL AND day BETWEEN ? AND ?
-          UNION ALL SELECT s.method, i.quantity * i.unit_cents FROM sales s JOIN sale_items i ON i.sale_id = s.id WHERE s.voided_at IS NULL AND s.day BETWEEN ? AND ?
+          UNION ALL SELECT p.method, p.amount_cents FROM sales s JOIN sale_payments p ON p.sale_id = s.id WHERE s.voided_at IS NULL AND s.day BETWEEN ? AND ?
         ) GROUP BY method`, from, to, from, to),
+      cardFeesCents: get<{ n: number }>(`SELECT COALESCE((SELECT SUM(fee_cents) FROM payments WHERE voided_at IS NULL AND day BETWEEN ? AND ?), 0)
+        + COALESCE((SELECT SUM(p.fee_cents) FROM sales s JOIN sale_payments p ON p.sale_id = s.id WHERE s.voided_at IS NULL AND s.day BETWEEN ? AND ?), 0) n`, from, to, from, to)!.n,
       ...get<Pick<Report, 'sales' | 'salesCents' | 'salesCostCents'>>(`SELECT COUNT(DISTINCT s.id) sales, COALESCE(SUM(i.quantity * i.unit_cents), 0) salesCents,
         COALESCE(SUM(i.quantity * i.cost_cents), 0) salesCostCents FROM sales s JOIN sale_items i ON i.sale_id = s.id WHERE s.voided_at IS NULL AND s.day BETWEEN ? AND ?`, from, to)!,
       expenses: all('SELECT kind, SUM(amount_cents) cents FROM expenses WHERE voided_at IS NULL AND day BETWEEN ? AND ? GROUP BY kind', from, to),

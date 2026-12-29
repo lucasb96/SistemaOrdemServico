@@ -5,6 +5,7 @@ import { api, useAction } from '../lib.ts';
 import { Alert, Area, Field } from '../ui.tsx';
 
 const HINT: Partial<Record<MessageKind, string>> = {
+  forgotten: 'Usado em Aparelhos esquecidos. Aqui também vale {dias}.',
   debt: 'Usado em A receber. Aqui também vale {valor}.',
   review: 'Usado nas ordens entregues. O link de avaliação vai no fim.',
 };
@@ -14,16 +15,15 @@ export function Messages() {
   const { busy, error, run } = useAction();
   const [messages, setMessages] = useState(shop.messages);
   const [reviewUrl, setReviewUrl] = useState(shop.reviewUrl);
-  const [saved, setSaved] = useState(false);
-  const change = (kind: MessageKind, value: string) => { setSaved(false); setMessages((all) => ({ ...all, [kind]: value })); };
+  const change = (kind: MessageKind, value: string) => setMessages((all) => ({ ...all, [kind]: value }));
   return (
     <form className="card stack" onSubmit={(e) => {
       e.preventDefault();
       void run(async () => {
         const next = await api<typeof shop>('PUT', '/admin/messages', { messages, reviewUrl });
         setMessages(next.messages); setReviewUrl(next.reviewUrl);
-        await reload(); setSaved(true);
-      });
+        await reload();
+      }, 'Mensagens salvas');
     }}>
       <h2>Mensagens do WhatsApp</h2>
       <p>Você sempre confere o texto antes de enviar. Estas palavras são trocadas pelos dados da ordem: {variablesOf('ready').map((v) => `{${v}}`).join(', ')}.</p>
@@ -34,9 +34,9 @@ export function Messages() {
           {messages[kind] !== DEFAULT_MESSAGES[kind] && <div><button type="button" className="btn" aria-label={`Voltar ao texto original de ${MESSAGE_LABEL[kind]}`} onClick={() => change(kind, DEFAULT_MESSAGES[kind])}>Voltar ao texto original</button></div>}
         </div>
       ))}
-      <Field label="Link para avaliar a loja" name="reviewUrl" type="url" placeholder="https://" value={reviewUrl} hint="Copie do Perfil da Empresa no Google, em Pedir avaliações" onChange={(e) => { setSaved(false); setReviewUrl(e.target.value); }} error={error} />
+      <Field label="Link para avaliar a loja" name="reviewUrl" type="url" placeholder="https://" value={reviewUrl} hint="Copie do Perfil da Empresa no Google, em Pedir avaliações" onChange={(e) => setReviewUrl(e.target.value)} error={error} />
       <Alert error={error} />
-      <div className="actions"><button className="btn primary" disabled={busy}>Salvar mensagens</button><span className="muted" role="status">{saved && 'Alterações salvas'}</span></div>
+      <div><button className="btn primary" disabled={busy}>Salvar mensagens</button></div>
     </form>
   );
 }

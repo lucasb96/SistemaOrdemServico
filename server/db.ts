@@ -136,6 +136,35 @@ ALTER TABLE orders ADD COLUMN commission_cents INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE orders ADD COLUMN part_description TEXT NOT NULL DEFAULT '';
 ALTER TABLE orders ADD COLUMN part_supplier TEXT NOT NULL DEFAULT '';
 ALTER TABLE orders ADD COLUMN part_eta TEXT;
+`, `
+ALTER TABLE shop ADD COLUMN debit_fee_bps INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE shop ADD COLUMN credit_fee_bps INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE shop ADD COLUMN theme_color TEXT NOT NULL DEFAULT '#0b5d4b';
+ALTER TABLE payments ADD COLUMN fee_cents INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE sale_payments (
+  id INTEGER PRIMARY KEY, sale_id INTEGER NOT NULL REFERENCES sales(id), method TEXT NOT NULL,
+  amount_cents INTEGER NOT NULL CHECK (amount_cents > 0), fee_cents INTEGER NOT NULL DEFAULT 0
+);
+INSERT INTO sale_payments (sale_id, method, amount_cents)
+  SELECT s.id, s.method, SUM(i.quantity * i.unit_cents) FROM sales s JOIN sale_items i ON i.sale_id = s.id GROUP BY s.id;
+CREATE INDEX sale_payments_sale ON sale_payments(sale_id);
+ALTER TABLE sales DROP COLUMN method;
+CREATE TABLE invoices (
+  id INTEGER PRIMARY KEY, key TEXT UNIQUE, number TEXT NOT NULL, supplier TEXT NOT NULL, user_id INTEGER NOT NULL REFERENCES users(id), created_at TEXT NOT NULL
+);
+CREATE TABLE bills (
+  id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), kind TEXT NOT NULL, description TEXT NOT NULL,
+  amount_cents INTEGER NOT NULL CHECK (amount_cents > 0), due TEXT NOT NULL, monthly INTEGER NOT NULL, day INTEGER NOT NULL,
+  expense_id INTEGER REFERENCES expenses(id), next_id INTEGER REFERENCES bills(id), created_at TEXT NOT NULL, canceled_at TEXT
+);
+CREATE INDEX bills_due ON bills(due);
+CREATE TABLE notices (
+  id INTEGER PRIMARY KEY, order_id INTEGER NOT NULL REFERENCES orders(id), kind TEXT NOT NULL, user_id INTEGER NOT NULL REFERENCES users(id), created_at TEXT NOT NULL
+);
+CREATE INDEX notices_order ON notices(order_id);
+CREATE TABLE audit (
+  id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), area TEXT NOT NULL, message TEXT NOT NULL, created_at TEXT NOT NULL
+);
 `];
 export const SCHEMA_VERSION = MIGRATIONS.length;
 

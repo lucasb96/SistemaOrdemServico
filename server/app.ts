@@ -6,19 +6,25 @@ import { HTTPException } from 'hono/http-exception';
 import { secureHeaders } from 'hono/secure-headers';
 import { z } from 'zod';
 import {
-  type CommissionBase, COMMISSION_BASES, CHECK_LABEL, CHECK_RESULT_LABEL, CHECK_RESULTS, type Checklist, CHECKS, type Customer, dueCents, type Item, MANUAL_STATUSES, MAX_PHOTOS,
+  type CommissionBase, COMMISSION_BASE_LABEL, COMMISSION_BASES, CHECK_LABEL, CHECK_RESULT_LABEL, CHECK_RESULTS, type Checklist, CHECKS, type Customer, dueCents, type Item, MANUAL_STATUSES, MAX_PHOTOS,
   money, type PartWait, type OrderDetail, type OrderEvent, type OrderList, orderPix, type OrderSummary, type Photo, type PublicOrder, type Session, type Shop, STAGE_LABEL, STATUS_LABEL, type Status, statusBlock, totalCents, type Unlock, type User,
 } from '../shared/domain.ts';
-import { DEFAULT_MESSAGES, MESSAGE_KINDS, type Messages, unknownVariable } from '../shared/messages.ts';
+import { DEFAULT_COLOR, isColor } from '../shared/theme.ts';
+import { DEFAULT_MESSAGES, MESSAGE_LABEL, MESSAGE_KINDS, type Messages, unknownVariable } from '../shared/messages.ts';
 import { normalizePixKey, PIX_KEY_TYPES, pixText } from '../shared/pix.ts';
 import { hashPassword, hashRecoveryCode, hashToken, newRecoveryCode, newToken, verifyPassword } from './auth.ts';
+import { createAudit, describeChanges, registerAuditRoutes } from './audit.ts';
 import type { Backups } from './backup.ts';
+import { registerBillRoutes } from './bills.ts';
 import { transaction } from './db.ts';
 import { registerExportRoutes } from './export.ts';
+import { phoneOwners, registerFollowupRoutes, registerMergeRoute } from './followup.ts';
 import { addDays, body, cents, fail, idParam, localDay, now, queries, required, text } from './http.ts';
 import { parseUnlock, registerIntakeRoutes, signaturesOf, unlockSchema } from './intake.ts';
 import { openBalances, paidCents, paymentsOf, registerAdminRoutes, registerStaffRoutes, syncStock } from './management.ts';
+import { registerInventoryRoutes } from './inventory.ts';
 import type { Network } from './network.ts';
+import { yesNo } from './sales.ts';
 
 const COOKIE = 'bancada_session';
 const SESSION_DAYS = 14;
@@ -44,7 +50,7 @@ const deviceFields = {
 const checkResult = z.enum(CHECK_RESULTS);
 const checklistSchema = z.object({ screen: checkResult, camera: checkResult, sound: checkResult, buttons: checkResult, charging: checkResult });
 const newOrderSchema = z.object({ ...deviceFields, checklist: checklistSchema.nullable().default(null), unlock: unlockSchema.default(null), diagnosticFeeCents: cents.optional(),
-  technicianId: z.int().nullable().default(null), customerId: z.int().optional(), customer: customerSchema.optional() })
+  technicianId: z.int().nullable().default(null), customerId: z.int().optional(), customer: customerSchema.optional(), samePhone: z.boolean().default(false) })
   .refine((v) => (v.customerId === undefined) !== (v.customer === undefined), 'Escolha um cliente ou cadastre um novo.');
 const editOrderSchema = z.object({ ...deviceFields, diagnosis: text(2000).default('') });
 const itemsSchema = z.object({
@@ -61,7 +67,7 @@ const roleSchema = z.enum(['admin', 'technician']);
 const shopSchema = z.object({
   name: required(120), phone: text(30), address: text(200), warrantyDays: z.int().min(0).max(3650), terms: text(4000),
   publicUrl: webUrl('https://minhaloja.com.br').transform((v) => v.replace(/\/+$/, '')),
-  commissionBase: z.enum(COMMISSION_BASES).optional(),
+  commissionBase: z.enum(COMMISSION_BASES).optional(), debitFeeBps: commission.optional(), creditFeeBps: commission.optional(),
   diagnosticFeeCents: cents, pixKeyType: z.enum(PIX_KEY_TYPES), pixKey: text(100), pixCity: text(60),
 }).transform(({ pixKeyType, ...v }, ctx) => {
   if (!v.pixKey) return v;
@@ -79,10 +85,14 @@ const messagesSchema = z.object({
   })])) as Record<keyof Messages, z.ZodString>),
 });
 
+const percent = (bps: number) => `${(bps / 100).toLocaleString('pt-BR')}%`;
+const ROLE: Record<User['role'], string> = { admin: 'administrador', technician: 'técnico' };
+
 type Env = { Variables: { user: User } };
 const SHOP = `SELECT name, phone, address, warranty_days warrantyDays, terms, public_url publicUrl,
   pix_key pixKey, pix_city pixCity, diagnostic_fee_cents diagnosticFeeCents,
-  messages, review_url reviewUrl, commission_base commissionBase FROM shop`;
+  messages, review_url reviewUrl, commission_base commissionBase,
+  debit_fee_bps debitFeeBps, credit_fee_bps creditFeeBps, theme_color themeColor FROM shop`;
 const USER = 'SELECT u.id, u.name, u.email, u.role, u.active, u.commission_bps commissionBps FROM users u';
 const CUSTOMER = 'SELECT id, name, phone, email, document, notes, created_at createdAt FROM customers';
 const SUMMARY = `SELECT o.id, o.status, o.device_type deviceType, o.brand, o.model, c.name customerName, c.phone customerPhone,
@@ -92,6 +102,7 @@ const SUMMARY = `SELECT o.id, o.status, o.device_type deviceType, o.brand, o.mod
 
 export function createApp(db: DatabaseSync, backups?: Backups, network?: Network) {
   const { all, get, run } = queries(db);
+  const audit = createAudit(db);
 
   const toUser = (row: User): User => ({ ...row, active: Boolean(row.active) });
   const shop = (): Shop => {
@@ -210,7 +221,7 @@ export function createApp(db: DatabaseSync, backups?: Backups, network?: Network
       needsRecovery: user?.role === 'admin' && get("SELECT 1 FROM users WHERE id = ? AND recovery_hash = ''", user.id) !== undefined };
     // Visitantes só precisam do nome da loja.
     if (!user) session.shop = { name: session.shop.name, phone: '', address: '', warrantyDays: 0, terms: '', publicUrl: '', pixKey: '', pixCity: '', diagnosticFeeCents: 0,
-      messages: DEFAULT_MESSAGES, reviewUrl: '', commissionBase: 'total' };
+      messages: DEFAULT_MESSAGES, reviewUrl: '', commissionBase: 'total', debitFeeBps: 0, creditFeeBps: 0, themeColor: session.shop.themeColor };
     return c.json(session);
   });
 
@@ -283,7 +294,7 @@ export function createApp(db: DatabaseSync, backups?: Backups, network?: Network
       pix: o.quoteStatus === 'sent' ? null : orderPix(store, o.id, due - paid),
       photos: photosOf(o.id),
       events: all('SELECT id, message, created_at createdAt FROM order_events WHERE order_id = ? AND public = 1 ORDER BY id DESC', o.id),
-      shop: { name: store.name, phone: store.phone, address: store.address },
+      shop: { name: store.name, phone: store.phone, address: store.address, themeColor: store.themeColor },
     };
     return c.json(result);
   });
@@ -312,6 +323,11 @@ export function createApp(db: DatabaseSync, backups?: Backups, network?: Network
     (get<{ name: string }>('SELECT name FROM users WHERE id = ? AND active = 1', id) ?? fail(400, 'Funcionário não encontrado.')).name;
   api.get('/team', (c) => c.json(all('SELECT id, name FROM users WHERE active = 1 ORDER BY name COLLATE NOCASE')));
 
+  const checkPhone = (phone: string) => {
+    const [owner] = phoneOwners(db, phone);
+    if (owner) fail(409, `Este telefone já está no cadastro de ${owner.name}. Escolha o cadastro ou confirme que é outra pessoa.`);
+  };
+  registerFollowupRoutes(api, db, { summary: SUMMARY, orderDetail, addEvent });
   api.get('/customers', (c) => {
     const q = c.req.query('q')?.trim() ?? '';
     const like = `%${q.replace(/[\\%_]/g, '\\$&')}%`;
@@ -321,7 +337,8 @@ export function createApp(db: DatabaseSync, backups?: Backups, network?: Network
       like, digits, `%${digits}%`));
   });
   api.post('/customers', async (c) => {
-    const v = await body(c, customerSchema);
+    const v = await body(c, customerSchema.extend({ samePhone: z.boolean().default(false) }));
+    if (!v.samePhone) checkPhone(v.phone);
     return c.json({ id: insertCustomer(v) }, 201);
   });
   api.get('/customers/:id', (c) => {
@@ -367,6 +384,7 @@ export function createApp(db: DatabaseSync, backups?: Backups, network?: Network
   api.post('/orders', async (c) => {
     const v = await body(c, newOrderSchema);
     const id = transaction(db, () => {
+      if (v.customer && !v.samePhone) checkPhone(v.customer.phone);
       const customerId = v.customer ? insertCustomer(v.customer) : v.customerId!;
       if (!get('SELECT 1 FROM customers WHERE id = ?', customerId)) fail(400, 'Cliente não encontrado.');
       if (v.technicianId) technicianName(v.technicianId);
@@ -583,7 +601,8 @@ export function createApp(db: DatabaseSync, backups?: Backups, network?: Network
     return c.json(orderDetail(id));
   });
 
-  registerStaffRoutes(api, db, { orderRow, orderDetail, itemsOf, summary: SUMMARY, addEvent });
+  registerStaffRoutes(api, db, { orderRow, orderDetail, itemsOf, summary: SUMMARY, addEvent, audit, shop });
+  registerInventoryRoutes(api, db, audit);
   api.get('/balances', (c) => c.json(openBalances(db)));
   registerIntakeRoutes(api, db, { orderRow, orderDetail, addEvent });
 
@@ -592,7 +611,10 @@ export function createApp(db: DatabaseSync, backups?: Backups, network?: Network
     if (c.var.user.role !== 'admin') fail(403, 'Apenas administradores podem fazer isso.');
     await next();
   });
-  const report = registerAdminRoutes(api, db);
+  const report = registerAdminRoutes(api, db, audit);
+  registerBillRoutes(api, db, audit);
+  registerAuditRoutes(api, db);
+  registerMergeRoute(api, db, audit);
   registerExportRoutes(api, db, report, shop);
   api.get('/admin/backup', (c) => c.json(backups?.status() ?? null));
   api.post('/admin/backup', async (c) => {
@@ -604,25 +626,47 @@ export function createApp(db: DatabaseSync, backups?: Backups, network?: Network
     if (!backups) return fail(409, 'O backup não está ativo na demonstração.');
     const { dir } = await body(c, z.object({ dir: text(500) }));
     await backups.setCopyDir(dir);
+    audit(c.var.user.id, 'settings', dir ? `Segunda cópia do backup: ${dir}` : 'Segunda cópia do backup desligada');
     return c.json(backups.status());
   });
   api.post('/admin/backup/restore', async (c) => {
     if (!backups) return fail(409, 'O backup não está ativo na demonstração.');
     const { source, name } = await body(c, z.object({ source: z.enum(['local', 'copy']), name: required(200) }));
+    const { email: address } = c.var.user;
     await backups.restore(source, name);
+    // Os dados agora são os da cópia, em que esta pessoa pode ter outro número ou nem existir.
+    const author = get<{ id: number }>('SELECT id FROM users WHERE email = ?', address) ?? get<{ id: number }>("SELECT id FROM users WHERE role = 'admin' ORDER BY id");
+    if (author) audit(author.id, 'settings', `Cópia restaurada por ${address}: ${name}`);
     return c.json({ ok: true });
   });
   api.put('/admin/shop', async (c) => {
     const v = await body(c, shopSchema);
-    run('UPDATE shop SET name = ?, phone = ?, address = ?, warranty_days = ?, terms = ?, public_url = ?, pix_key = ?, pix_city = ?, diagnostic_fee_cents = ?, commission_base = COALESCE(?, commission_base)',
-      v.name, v.phone, v.address, v.warrantyDays, v.terms, v.publicUrl, v.pixKey, v.pixCity, v.diagnosticFeeCents, v.commissionBase ?? null);
+    const before = shop();
+    run(`UPDATE shop SET name = ?, phone = ?, address = ?, warranty_days = ?, terms = ?, public_url = ?, pix_key = ?, pix_city = ?, diagnostic_fee_cents = ?, commission_base = COALESCE(?, commission_base),
+      debit_fee_bps = COALESCE(?, debit_fee_bps), credit_fee_bps = COALESCE(?, credit_fee_bps)`,
+      v.name, v.phone, v.address, v.warrantyDays, v.terms, v.publicUrl, v.pixKey, v.pixCity, v.diagnosticFeeCents, v.commissionBase ?? null, v.debitFeeBps ?? null, v.creditFeeBps ?? null);
+    const changed = describeChanges(before, shop(), {
+      name: ['Nome da loja'], phone: ['Telefone'], address: ['Endereço'], warrantyDays: ['Garantia em dias'], publicUrl: ['Endereço na internet'], pixKey: ['Chave Pix'], pixCity: ['Cidade'],
+      diagnosticFeeCents: ['Taxa de diagnóstico', money], debitFeeBps: ['Taxa do débito', percent], creditFeeBps: ['Taxa do crédito', percent],
+      commissionBase: ['Base da comissão', (b: CommissionBase) => COMMISSION_BASE_LABEL[b].toLowerCase()], terms: ['Condições impressas', (t: string) => (t ? `texto com ${t.length} letras` : 'vazio')],
+    });
+    if (changed) audit(c.var.user.id, 'settings', changed);
+    return c.json(shop());
+  });
+  api.put('/admin/theme', async (c) => {
+    const { color } = await body(c, z.object({ color: z.string().refine(isColor, 'Cor inválida.').default(DEFAULT_COLOR) }));
+    run('UPDATE shop SET theme_color = ?', color.toLowerCase());
     return c.json(shop());
   });
   api.put('/admin/messages', async (c) => {
     const v = await body(c, messagesSchema);
+    const before = shop();
     // Só guarda o que é diferente, então apagar um texto volta ao original.
     const own = Object.fromEntries(MESSAGE_KINDS.filter((k) => v.messages[k] && v.messages[k] !== DEFAULT_MESSAGES[k]).map((k) => [k, v.messages[k]]));
     run('UPDATE shop SET messages = ?, review_url = ?', JSON.stringify(own), v.reviewUrl);
+    const after = shop();
+    const changed = [...MESSAGE_KINDS.filter((k) => before.messages[k] !== after.messages[k]).map((k) => MESSAGE_LABEL[k]), ...(before.reviewUrl !== after.reviewUrl ? ['link de avaliação'] : [])];
+    if (changed.length) audit(c.var.user.id, 'settings', `Mensagens alteradas: ${changed.join(', ')}`);
     return c.json(shop());
   });
   api.post('/admin/recovery-code', async (c) => {
@@ -631,6 +675,7 @@ export function createApp(db: DatabaseSync, backups?: Backups, network?: Network
     if (!(await verifyPassword(v.current, get<{ hash: string }>('SELECT password_hash hash FROM users WHERE id = ?', id)!.hash))) fail(400, 'A senha atual está incorreta.');
     const code = newRecoveryCode();
     run('UPDATE users SET recovery_hash = ? WHERE id = ?', hashRecoveryCode(code), id);
+    audit(id, 'users', 'Novo código de recuperação gerado');
     return c.json({ code }, 201);
   });
   api.put('/admin/network', async (c) => {
@@ -638,6 +683,7 @@ export function createApp(db: DatabaseSync, backups?: Backups, network?: Network
     if (!network) return fail(409, 'A demonstração só funciona neste computador.');
     if ((await network.status()).fixed) fail(409, 'O acesso pela rede foi definido na variável HOST.');
     await network.set(enabled);
+    audit(c.var.user.id, 'settings', `Acesso dos celulares ${enabled ? 'ligado' : 'desligado'}`);
     return c.json(await network.status());
   });
   api.get('/admin/users', (c) => c.json(all<User>(`${USER} ORDER BY u.name COLLATE NOCASE`).map(toUser)));
@@ -646,6 +692,7 @@ export function createApp(db: DatabaseSync, backups?: Backups, network?: Network
     const hash = await hashPassword(v.password);
     if (get('SELECT 1 FROM users WHERE email = ?', v.email)) fail(409, 'Já existe um usuário com esse e-mail.');
     run('INSERT INTO users (name, email, password_hash, role, commission_bps) VALUES (?, ?, ?, ?, ?)', v.name, v.email, hash, v.role, v.commissionBps);
+    audit(c.var.user.id, 'users', `${v.name} cadastrado como ${ROLE[v.role]}, comissão de ${percent(v.commissionBps)}`);
     return c.json({ ok: true }, 201);
   });
   api.put('/admin/users/:id', async (c) => {
@@ -654,9 +701,12 @@ export function createApp(db: DatabaseSync, backups?: Backups, network?: Network
     // Como ninguém rebaixa a si mesmo, sempre sobra um administrador.
     if (id === c.var.user.id && (!v.active || v.role !== 'admin')) fail(409, 'Você não pode tirar o próprio acesso.');
     if (get('SELECT 1 FROM users WHERE email = ? AND id <> ?', v.email, id)) fail(409, 'Já existe um usuário com esse e-mail.');
-    const { changes } = run('UPDATE users SET name = ?, email = ?, role = ?, active = ?, commission_bps = COALESCE(?, commission_bps) WHERE id = ?',
+    const read = () => get<User>(`${USER} WHERE u.id = ?`, id) ?? fail(404, 'Funcionário não encontrado.');
+    const before = toUser(read());
+    run('UPDATE users SET name = ?, email = ?, role = ?, active = ?, commission_bps = COALESCE(?, commission_bps) WHERE id = ?',
       v.name, v.email, v.role, v.active ? 1 : 0, v.commissionBps ?? null, id);
-    if (!changes) fail(404, 'Funcionário não encontrado.');
+    const changed = describeChanges(before, toUser(read()), { name: ['Nome'], email: ['E-mail'], role: ['Acesso', (r: User['role']) => ROLE[r]], active: ['Pode entrar', yesNo], commissionBps: ['Comissão', percent] });
+    if (changed) audit(c.var.user.id, 'users', `${before.name}: ${changed}`);
     if (!v.active) run('DELETE FROM sessions WHERE user_id = ?', id);
     return c.json({ ok: true });
   });
@@ -666,6 +716,7 @@ export function createApp(db: DatabaseSync, backups?: Backups, network?: Network
     if (id === c.var.user.id) fail(409, 'Troque a sua senha em Ajustes.');
     const { changes } = run('UPDATE users SET password_hash = ? WHERE id = ?', await hashPassword(v.password), id);
     if (!changes) fail(404, 'Funcionário não encontrado.');
+    audit(c.var.user.id, 'users', `Senha de ${get<{ name: string }>('SELECT name FROM users WHERE id = ?', id)!.name} redefinida`);
     run('DELETE FROM sessions WHERE user_id = ?', id);
     return c.json({ ok: true });
   });

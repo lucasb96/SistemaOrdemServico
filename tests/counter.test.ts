@@ -17,10 +17,10 @@ test('venda de balcão baixa o estoque, entra no caixa e no relatório, e o canc
   const { staff } = await setup();
   await staff('POST', '/parts', part);
   const stock = async () => (await staff<Part[]>('GET', '/parts')).data[0]!.quantity;
-  const sell = (quantity: number, method = 'cash') => staff<{ id: number }>('POST', '/sales', { method, items: [{ description: 'Película', quantity, unitCents: 2500, partId: 1 }, { description: 'Aplicação', quantity: 1, unitCents: 1000 }] });
+  const sell = (quantity: number, method = 'cash') => staff<{ id: number }>('POST', '/sales', { payments: [{ method, amountCents: quantity * 2500 + 1000 }], items: [{ description: 'Película', quantity, unitCents: 2500, partId: 1 }, { description: 'Aplicação', quantity: 1, unitCents: 1000 }] });
   assert.equal((await sell(6)).status, 409);
   assert.equal(await stock(), 5, 'falha não deixa nada pela metade');
-  assert.equal((await staff('POST', '/sales', { method: 'cash', items: [] })).status, 400);
+  assert.equal((await staff('POST', '/sales', { payments: [{ method: 'cash', amountCents: 1 }], items: [] })).status, 400);
   await sell(2); // 60,00
   const second = (await sell(1, 'pix')).data.id; // 35,00
   assert.equal(await stock(), 2);
@@ -37,7 +37,7 @@ test('despesas saem do dinheiro esperado e respeitam o caixa fechado', async () 
   const { app, staff } = await setup();
   const path = `/admin/cash/${today}`;
   const spend = (method: string, amountCents: number, kind = 'bills') => staff<CashDay>('POST', `${path}/expenses`, { kind, description: 'Conta de luz', method, amountCents });
-  await staff('POST', '/sales', { method: 'cash', items: [{ description: 'Capinha', quantity: 1, unitCents: 5000 }] });
+  await staff('POST', '/sales', { payments: [{ method: 'cash', amountCents: 5000 }], items: [{ description: 'Capinha', quantity: 1, unitCents: 5000 }] });
   await spend('cash', 1200); await spend('pix', 700, 'parts');
   await spend('cash', 300);
   assert.equal((await staff('POST', `${path}/expenses/3/void`)).status, 200);
@@ -46,7 +46,7 @@ test('despesas saem do dinheiro esperado e respeitam o caixa fechado', async () 
   assert.equal(closed.data.closing!.expectedCents, 4800);
   assert.equal((await spend('cash', 100)).status, 409);
   assert.equal((await staff('POST', `${path}/expenses/1/void`)).status, 409);
-  assert.equal((await staff('POST', '/sales', { method: 'pix', items: [{ description: 'Capinha', quantity: 1, unitCents: 5000 }] })).status, 409);
+  assert.equal((await staff('POST', '/sales', { payments: [{ method: 'pix', amountCents: 5000 }], items: [{ description: 'Capinha', quantity: 1, unitCents: 5000 }] })).status, 409);
   const report = (await staff<Report>('GET', `/admin/reports?from=${today}&to=${today}`)).data;
   assert.deepEqual(report.expenses, [{ kind: 'bills', cents: 1200 }, { kind: 'parts', cents: 700 }]);
   await staff('POST', '/admin/users', { name: 'Téo', email: 'teo@loja.com', password: 'senha-forte', role: 'technician' });
