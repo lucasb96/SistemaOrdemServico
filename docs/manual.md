@@ -1,6 +1,6 @@
 # Manual do Bancada
 
-Para quem trabalha na loja: atendimento, técnicos e administração. Vale para a versão 0.8.0. As imagens usam dados fictícios.
+Para quem trabalha na loja: atendimento, técnicos e administração. Vale para a versão 0.9.0. As imagens usam dados fictícios.
 
 - [Primeiros passos](#primeiros-passos)
 - [Quem pode fazer o quê](#quem-pode-fazer-o-quê)
@@ -12,6 +12,7 @@ Para quem trabalha na loja: atendimento, técnicos e administração. Vale para 
 - [Painel do dia](#painel-do-dia)
 - [Avisos de hoje](#avisos-de-hoje)
 - [Agenda da bancada](#agenda-da-bancada)
+- [Garantias](#garantias)
 - [A receber](#a-receber)
 - [Empresas com fatura](#empresas-com-fatura)
 - [Aparelhos esquecidos](#aparelhos-esquecidos)
@@ -30,7 +31,8 @@ Para quem trabalha na loja: atendimento, técnicos e administração. Vale para 
 - [Funcionários e comissão](#funcionários-e-comissão)
 - [Mensagens do WhatsApp](#mensagens-do-whatsapp)
 - [Pedidos do cliente sobre os próprios dados](#pedidos-do-cliente-sobre-os-próprios-dados)
-- [Cor do sistema](#cor-do-sistema)
+- [Listas do atendimento](#listas-do-atendimento)
+- [Logo e cor do sistema](#logo-e-cor-do-sistema)
 - [Registro de mudanças](#registro-de-mudanças)
 - [Celulares e etiquetas](#celulares-e-etiquetas)
 - [Backup e restauração](#backup-e-restauração)
@@ -67,9 +69,10 @@ Antes de receber o primeiro aparelho, abra **Ajustes** e preencha as seções **
 | Chave Pix e cidade | Geram o QR Code de pagamento. A cidade é exigida pelo padrão do Pix |
 | Comissão calculada sobre | O total da ordem ou só a mão de obra. Veja [Funcionários e comissão](#funcionários-e-comissão) |
 | Condições impressas na ordem | Texto que o cliente lê e assina |
+| Condições do termo de garantia | O sistema traz um texto pronto. Leia, ajuste ao que a loja oferece e confira com quem cuida da parte jurídica |
 | Endereço do sistema na internet | Só depois de hospedar o sistema. Deixe vazio por enquanto |
 
-Depois, escolha a pasta da [segunda cópia do backup](#backup-e-restauração).
+Coloque também a [logo da loja](#logo-e-cor-do-sistema) e ajuste as [listas do atendimento](#listas-do-atendimento). Depois, escolha a pasta da [segunda cópia do backup](#backup-e-restauração).
 
 ### Abrir, fechar e usar em tela cheia
 
@@ -85,7 +88,7 @@ Há três tipos de acesso:
 - **Técnico:** atende, conserta e pode ser o responsável por ordens.
 - **Atendente:** atende e vende, mas não aparece como responsável nem na agenda.
 
-Técnicos e atendentes sempre podem abrir e acompanhar ordens, cadastrar clientes, vender, receber pagamentos, ver a agenda, o estoque e a lista de compras, anotar orçamentos rápidos, enviar aparelhos para outra oficina, emprestar reservas e trocar a própria senha.
+Técnicos e atendentes sempre podem abrir e acompanhar ordens, marcar horários, fazer laudos, consultar garantias, cadastrar clientes, vender, receber pagamentos, ver a agenda, o estoque e a lista de compras, anotar orçamentos rápidos, enviar aparelhos para outra oficina, emprestar reservas e trocar a própria senha.
 
 O resto é marcado pessoa por pessoa, em **Funcionários**:
 
@@ -94,7 +97,7 @@ O resto é marcado pessoa por pessoa, em **Funcionários**:
 | Devolver dinheiro, estornar e cancelar vendas (inclui trocas) | Não | Não |
 | Dar desconto e vender abaixo do preço | Não | Sim |
 | Vender a prazo e fechar faturas de empresas | Não | Não |
-| Mudar preços, custos e serviços prontos | Não | Não |
+| Mudar preços, custos e serviços prontos (inclui o reajuste em lote) | Não | Não |
 | Dar entrada, contar e ajustar o estoque (inclui peças com defeito) | Sim | Não |
 | Comprar aparelhos usados | Não | Não |
 | Ver e fechar o caixa, com as despesas | Não | Não |
@@ -128,10 +131,11 @@ O alto da tela mostra quantos preços passados nos últimos 90 dias viraram orde
 
 Clique em **Nova ordem** e preencha:
 
-- **Cliente:** digite o nome. Se ele já tiver cadastro, aparece na lista logo abaixo. Se não, informe o telefone com DDD e o cadastro é feito junto com a ordem. Se o telefone já for de alguém, o sistema pergunta se é a mesma pessoa.
-- **Aparelho:** tipo e defeito relatado são obrigatórios. Anote riscos e trincas em **Estado do aparelho**. Ao digitar o **número de série ou IMEI**, o sistema mostra se o aparelho já passou pela loja, os consertos anteriores e se ainda há garantia.
+- **Cliente:** digite o nome. Se ele já tiver cadastro, aparece na lista logo abaixo. Se não, informe o telefone com DDD e o cadastro é feito junto com a ordem. Se o telefone já for de alguém, o sistema pergunta se é a mesma pessoa. Em **Como conheceu a loja**, marque a resposta do cliente novo: ela alimenta o relatório [Origem dos clientes](#origem-dos-clientes).
+- **Aparelho:** tipo e defeito relatado são obrigatórios. Anote riscos e trincas em **Estado do aparelho**. Ao digitar o **número de série ou IMEI**, o sistema mostra se o aparelho já passou pela loja, os consertos anteriores e se ainda há garantia. **Texto pronto** escreve as frases mais comuns por você.
+- **Onde fica guardado:** a prateleira, caixa ou gaveta. Só a equipe vê. Dá para mudar depois, no quadro do aparelho, e a informação some na entrega.
 - **Senha do aparelho:** PIN, senha ou desenho. Só a equipe vê, e ela é apagada quando a ordem é entregue ou cancelada.
-- **Verificação na entrada:** teste tela, câmera, som, botões e carregamento na frente do cliente. Marque **Não testado** quando o aparelho não ligar.
+- **Verificação na entrada:** faça os testes da lista na frente do cliente. A lista muda com o tipo de aparelho, e a loja monta a dela em [Listas do atendimento](#listas-do-atendimento). Marque **Não testado** quando o aparelho não ligar.
 - **Taxa de diagnóstico:** confira o valor e avise o cliente antes de ficar com o aparelho.
 - **Fotos da entrada:** até 10. O cliente também as vê.
 
@@ -144,6 +148,7 @@ Na ordem aberta:
 - **Assinaturas do cliente > Assinar** mostra um resumo e um quadro para assinar com o dedo ou com o mouse. A assinatura sai na ordem impressa.
 - **Etiqueta** imprime o número, o aparelho e o QR Code para colar no aparelho. Veja [Celulares e etiquetas](#celulares-e-etiquetas).
 - **Imprimir** gera a ordem completa, que também pode ser salva em PDF.
+- **Fazer laudo** abre o laudo técnico, para seguro, empresa ou o próprio cliente. Escreva a análise, escolha a conclusão, salve e imprima. O defeito, o diagnóstico, a verificação e, se você quiser, as fotos já entram. O laudo não aparece no link do cliente.
 
 <img src="imagens/assinar.png" alt="Tela de assinatura no celular" width="260">
 
@@ -226,7 +231,7 @@ Para Pix, abra **Mostrar Pix para o cliente pagar aqui**. O QR Code já vem com 
 4. Use **Registrar entrega**. Se faltar receber algo, o sistema pergunta antes, e a ordem passa a aparecer em [A receber](#a-receber).
 5. Alguns dias depois, a ordem aparece em [Avisos de hoje](#avisos-de-hoje) para o contato de pós-venda. Também dá para usar **Pedir avaliação** na ordem.
 
-A garantia começa na entrega. Se o aparelho voltar dentro do prazo, abra a ordem original e use **Acionar garantia**. O sistema cria uma nova ordem ligada à primeira.
+A garantia começa na entrega. No quadro **Garantia**, **Termo de garantia** imprime um documento com o que foi feito, a data final e as condições da loja, para o cliente levar. Se o aparelho voltar dentro do prazo, abra a ordem original e use **Acionar garantia**. O sistema cria uma nova ordem ligada à primeira.
 
 Se foi a peça que falhou, cobre a troca do fornecedor. Veja [Fora da loja](#fora-da-loja).
 
@@ -234,7 +239,15 @@ Se foi a peça que falhou, cobre a troca do fornecedor. Veja [Fora da loja](#for
 
 ![Lista de ordens](ordens.png)
 
-Em **Ordens**, busque por número, cliente, marca, modelo, número de série ou telefone (pelo menos 4 dígitos). Os botões acima da lista filtram por situação, e **Só as minhas** mostra as ordens em que você é o responsável.
+Em **Ordens**, busque por número, cliente, marca, modelo, número de série ou telefone (pelo menos 4 dígitos). O lugar em que o aparelho está guardado também serve para buscar. Os botões acima da lista filtram por situação, e **Só as minhas** mostra as ordens em que você é o responsável.
+
+#### Quadro
+
+![Quadro de ordens](imagens/quadro.png)
+
+**Quadro** mostra as ordens abertas em colunas, uma por etapa, com há quantos dias cada uma está ali. Arraste o cartão para mudar a situação ou, no celular, use **Mover para**. Só as colunas possíveis aceitam o cartão: uma ordem que espera a resposta do cliente, por exemplo, não sai do lugar até ele responder.
+
+Entregar e cancelar são feitos na página da ordem, onde o sistema confere o pagamento e a verificação da saída.
 
 ## Fora da loja
 
@@ -298,6 +311,7 @@ Tecle **Ctrl+K** em qualquer tela, ou clique em **Buscar**. Um campo só encontr
 
 É a tela inicial. Os números do alto resumem o dia, e cada um abre a lista correspondente. Abaixo, aparece só o que pede atenção:
 
+- **Horários marcados:** clientes e visitas de hoje, e os que passaram sem resposta.
 - **Atrasadas:** passaram da previsão e ainda não estão prontas.
 - **Para entregar hoje:** a previsão é para hoje.
 - **Orçamentos sem resposta:** enviados há 2 dias ou mais, ou já vencidos.
@@ -319,6 +333,7 @@ Reúne quem precisa de uma mensagem agora. **Avisar** abre o WhatsApp com o text
 
 | Aviso | Quando aparece | Quando volta, se nada mudar |
 |---|---|---|
+| Horário marcado | No dia anterior e no próprio dia | Não volta, a não ser que o horário mude |
 | Pronto para retirada | Assim que o aparelho fica pronto | 7 dias |
 | Orçamento aguardando resposta | Assim que é liberado | 2 dias |
 | Orçamento vencido | Quando o prazo acaba | 7 dias |
@@ -341,6 +356,20 @@ Mostra, para cada pessoa, os consertos prometidos nos próximos 7 dias. No alto 
 Toque em uma ordem para mudar a previsão ou o responsável. A mudança de data fica no histórico interno da ordem. **O cliente não é avisado:** combine a nova data com ele.
 
 Ao abrir uma ordem nova, o sistema mostra quantos consertos já estão prometidos para o dia escolhido.
+
+### Horários marcados
+
+No alto da agenda ficam os clientes com hora combinada.
+
+1. Clique em **Marcar horário** e escolha **O cliente vem à loja** ou **Visita ao cliente**. A visita pede o endereço. Ao escolher o dia, o sistema mostra quem já está marcado nele.
+2. Um dia antes, o cliente aparece em [Avisos de hoje](#avisos-de-hoje) para o lembrete. Também dá para usar **Lembrar** na agenda.
+3. Quando ele chegar, use **Abrir ordem**: os dados já vêm preenchidos. Se não precisar de ordem, use **Só atendido**. Se ele não aparecer, use **Não veio** e depois **Remarcar**.
+
+## Garantias
+
+![Consulta de garantias](imagens/garantias.png)
+
+Em **Ordens > Garantias**, procure pelo cliente, telefone, aparelho ou número para saber se a garantia ainda vale. A lista junta consertos entregues e vendas do balcão. **Vencem em 15 dias** ajuda a chamar o cliente para uma revisão, e **Vencidas** guarda as dos últimos 90 dias.
 
 ## A receber
 
@@ -470,7 +499,21 @@ Cadastre tanto as peças de conserto quanto os produtos do balcão. Em **Abrir**
 - **Avisar quando chegar a** define quando o item aparece como **Repor**.
 - **Fornecedor** separa a [lista de compras](#lista-de-compras). A nota importada preenche sozinha.
 - **Custo** é usado no lucro. Mudar o custo não altera ordens e vendas já registradas.
+- **Serve nos modelos** guarda os aparelhos em que a peça serve, separados por vírgula. Busque por "A12" para saber qual película usar. No orçamento, as peças que servem no aparelho aparecem primeiro. "iPhone 12" não vale para o iPhone 12 Pro: escreva cada modelo.
 - **Tirar de uso** esconde o item das listas de escolha sem apagar o histórico.
+
+### Reajustar preços
+
+![Reajuste de preços](imagens/precos.png)
+
+**Reajustar preços** muda várias peças de uma vez. Exige a permissão de mudar preços.
+
+1. Escolha se o cálculo parte do **preço de hoje** ou do **custo da peça**, e o percentual. Use um número negativo para baixar.
+2. Escolha o arredondamento e, se quiser, filtre por nome ou fornecedor.
+3. Confira os preços novos na lista. Desmarque as peças que não devem mudar. O sistema avisa quando um preço ficaria abaixo do custo.
+4. Clique em **Reajustar**.
+
+Orçamentos e vendas já feitos não mudam. Os preços antigos ficam em **Ajustes > Mudanças** (até 50 peças por reajuste).
 
 ### Leitor de código de barras
 
@@ -614,6 +657,12 @@ Com poucas ordens, os números ainda variam bastante.
 
 Em **Relatórios > Retornos em garantia**, veja quanto a loja gastou para refazer consertos: peças pelo custo e serviços de outras oficinas, menos o que os fornecedores devolveram. O retorno conta para o técnico que fez o primeiro conserto, não para quem refez. O tempo do técnico não entra na conta.
 
+### Origem dos clientes
+
+![Origem dos clientes](imagens/origem.png)
+
+Em **Relatórios > Origem dos clientes**, veja quantos clientes novos cada divulgação trouxe e quanto eles gastaram no período, em ordens entregues e vendas. Clientes antigos contam pela origem que está no cadastro. Vendas sem cliente não entram.
+
 ## Funcionários e comissão
 
 ![Funcionários](imagens/funcionarios.png)
@@ -655,7 +704,7 @@ Em **Ajustes > Mensagens**, mude os textos do jeito da sua loja. As palavras ent
 | `{validade}` | Data em que o orçamento venceu. Só no texto de orçamento vencido |
 | `{reserva}` | Aparelho emprestado. Só no texto de devolução do reserva |
 
-Os textos de orçamento rápido, parcela e fatura usam palavras próprias, que aparecem abaixo de cada um.
+Os textos de orçamento rápido, horário marcado, parcela e fatura usam palavras próprias, que aparecem abaixo de cada um.
 
 Em **Link para avaliar a loja**, cole o endereço de avaliação do Google, que vai no fim da mensagem de pós-venda. Para desfazer uma mudança, use **Voltar ao texto original**.
 
@@ -664,17 +713,29 @@ Em **Link para avaliar a loja**, cole o endereço de avaliação do Google, que 
 A LGPD permite que o cliente peça uma cópia do que a loja guarda sobre ele ou peça para apagar. Um administrador faz isso no cadastro do cliente, em **Privacidade**. Antes, confirme que quem pede é mesmo o cliente.
 
 - **Baixar cópia dos dados** gera um arquivo .zip com uma planilha, as fotos e as assinaturas.
-- **Apagar dados do cliente** remove nome, telefone, e-mail, documento, observações, número de série, relatos, diagnósticos, fotos, assinaturas e o histórico das ordens. O link de acompanhamento deixa de abrir. Valores, peças e datas continuam nos relatórios, sem ligação com a pessoa.
+- **Apagar dados do cliente** remove nome, telefone, e-mail, documento, observações, número de série, relatos, diagnósticos, laudos, horários marcados, fotos, assinaturas e o histórico das ordens. O link de acompanhamento deixa de abrir. Valores, peças e datas continuam nos relatórios, sem ligação com a pessoa.
 
 **Isso não pode ser desfeito.** O sistema não apaga quem tem ordem em andamento ou valor em aberto, nem quem vendeu um aparelho usado à loja, porque o cadastro comprova a origem. As cópias de segurança já feitas continuam com os dados até serem substituídas.
 
 > A loja pode ser obrigada a guardar alguns dados, por exemplo por causa de notas fiscais ou de uma garantia. Na dúvida, fale com o contador ou com um advogado antes de apagar.
 
-## Cor do sistema
+## Listas do atendimento
 
-![Escolha da cor](imagens/aparencia.png)
+![Listas do atendimento](imagens/atendimento.png)
 
-Em **Ajustes > Aparência**, escolha uma das cores prontas ou use a da sua marca em **Outra cor**. A tela muda na hora para você ver como fica, e só vale para todos depois de **Salvar cor**. A página do cliente usa a mesma cor.
+Em **Ajustes > Atendimento**, monte as listas que a equipe usa. Escreva um item por linha.
+
+- **Verificação na entrada e na saída:** uma lista vale para todos os aparelhos. Em **Criar lista para**, faça outra para um tipo, como Notebook, que já vem com sugestões. O tipo precisa ser escrito como na ordem. Ordens abertas continuam com a lista em que começaram.
+- **Textos prontos:** frases para o defeito, o estado, o diagnóstico e o laudo.
+- **Como o cliente conheceu a loja:** as opções da pergunta. Deixe vazio para não perguntar.
+
+## Logo e cor do sistema
+
+![Logo e cor](imagens/aparencia.png)
+
+Em **Ajustes > Aparência**, clique em **Escolher imagem** para pôr a logo. Ela sai na ordem impressa, nos termos, no laudo, nos recibos, na fatura e na página do cliente. Uma imagem horizontal com fundo branco ou transparente fica melhor.
+
+Na mesma tela, escolha uma das cores prontas ou use a da sua marca em **Outra cor**. A tela muda na hora para você ver como fica, e só vale para todos depois de **Salvar cor**. A página do cliente usa a mesma cor.
 
 Se a cor for clara demais, o sistema usa um tom mais escuro dela, para os textos continuarem legíveis. A ordem impressa, a etiqueta e o QR Code continuam em preto e branco.
 

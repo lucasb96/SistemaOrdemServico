@@ -6,8 +6,10 @@ import { useSession } from '../App.tsx';
 import { api, useAction } from '../lib.ts';
 import { applyTheme } from '../theme.ts';
 import { Alert } from '../ui.tsx';
+import { Logo } from './Logo.tsx';
 
-export function Appearance() {
+export const Appearance = () => <><Logo /><ThemeColor /></>;
+function ThemeColor() {
   const { shop, reload } = useSession();
   const { busy, error, run } = useAction();
   const [color, setColor] = useState(shop.themeColor);

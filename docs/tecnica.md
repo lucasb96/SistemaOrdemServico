@@ -1,6 +1,6 @@
 # Documentação técnica do Bancada
 
-Para quem vai manter, adaptar ou avaliar o código. Vale para a versão 0.8.0. O uso das telas está no [manual](manual.md).
+Para quem vai manter, adaptar ou avaliar o código. Vale para a versão 0.9.0. O uso das telas está no [manual](manual.md).
 
 - [Visão geral](#visão-geral)
 - [Organização do código](#organização-do-código)
@@ -65,8 +65,11 @@ O mesmo servidor atende a janela, os celulares e a página do cliente. Ele roda 
 | `server/privacy.ts` | Cópia e exclusão dos dados de um cliente |
 | `server/outside.ts` | Outra oficina, aparelhos reserva e peças com defeito |
 | `server/estimates.ts` | Orçamento rápido |
+| `server/appointments.ts` | Horários marcados e visitas |
+| `server/bench.ts` | Quadro, lugar do aparelho, laudo e consulta de garantias |
+| `server/identity.ts` | Logo, listas de verificação, textos prontos e origens |
 | `server/companies.ts` | Empresas e faturas |
-| `server/insights.ts` | Tempo de conserto e custo dos retornos em garantia |
+| `server/insights.ts` | Tempo de conserto, custo dos retornos em garantia e origem dos clientes |
 | `server/profit.ts` | Lucro por serviço, produto e marca, e peças paradas |
 | `server/stock.ts` | Movimentação de estoque usada pelas outras partes |
 | `server/customers.ts` | Escolha ou cadastro de cliente dentro de outra operação |
@@ -183,6 +186,7 @@ SQLite em modo WAL, com chaves estrangeiras ativas e `secure_delete`, que sobres
 | `outsourced` | Envios para outra oficina. `expense_id` aponta para a despesa do pagamento |
 | `loaners`, `loans` | Aparelhos reserva e empréstimos, com a assinatura do termo |
 | `estimates` | Orçamentos rápidos |
+| `appointments` | Horários marcados. Guarda nome e telefone, sem exigir cadastro. `order_id` aponta para a ordem aberta no atendimento |
 | `company_invoices` | Faturas de empresas. `orders.company_invoice_id` e `payments.company_invoice_id` apontam para cá |
 | `imports`, `import_rows` | Planilhas importadas e o que cada uma criou ou mudou |
 | `suppliers` | Telefone de cada fornecedor ou oficina, pelo nome |
@@ -200,7 +204,7 @@ Convenções:
 - **Dinheiro** é inteiro em centavos (`*_cents`).
 - **Instantes** são texto ISO em UTC (`*_at`). **Dias** são `AAAA-MM-DD` no fuso do servidor (`day`, `due_date`, `warranty_until`).
 - **Lançamentos** financeiros não são apagados: recebem `voided_at`.
-- **`orders.checklist`, `orders.checklist_out` e `orders.unlock`** guardam JSON, ou texto vazio. **`users.permissions`** guarda uma lista em JSON. **`shop.messages`** guarda só os textos diferentes do original.
+- **`orders.checklist`, `orders.checklist_out` e `orders.unlock`** guardam JSON, ou texto vazio. **`users.permissions`** guarda uma lista em JSON. **`shop.messages`** guarda só os textos diferentes do original. **`shop.checklists`**, **`shop.ready_texts`** e **`shop.sources`** ficam vazios enquanto forem iguais aos do sistema.
 - **Percentuais** são inteiros em centésimos (`commission_bps`, `debit_fee_bps`: 1250 é 12,5%). **`shop.installment_fees`** é uma lista em JSON com as taxas de 2x a 12x, e `null` herda a anterior.
 
 ### Migrações
@@ -274,6 +278,22 @@ A ordem guarda `discount_bps` ou `discount_cents`, nunca os dois. `applyDiscount
 
 `messageQueue` monta a lista a cada consulta, com as ordens, as parcelas e os registros de `notices` e `sale_notices`. Um aviso só conta se veio depois do fato que o gerou, então um orçamento refeito volta à fila. Os prazos de repetição estão em `REPEAT`.
 
+### Verificação
+
+`Checklist` liga cada teste ao resultado. Os cinco testes que vêm com o sistema usam uma chave curta (`screen`, `camera`…), e os criados pela loja usam o próprio nome. `checkLabel` e `checkKey` convertem entre os dois. `checksFor` escolhe a lista do tipo de aparelho. A lista feita fica gravada na ordem, então mudar os ajustes não altera ordens abertas, e a API recusa uma correção em que falte algum teste já registrado.
+
+### Quadro, lugar e laudo
+
+O quadro usa `POST /orders/:id/status`, com as mesmas travas da página da ordem. `orders.shelf` é apagado na entrega. O laudo fica em `orders.report_*`. Lugar e laudo só vão para a equipe.
+
+### Compatibilidade e reajuste
+
+`fitsDevice` compara o modelo da ordem com cada item de `parts.fits`, sem marca, acentos ou capacidade em GB. O modelo precisa ser igual ou terminar com o texto da peça, para "iPhone 12" não valer para "iPhone 12 Pro". `adjustPrice` calcula o reajuste na tela, e `PUT /parts/prices` recebe o preço antigo e o novo de cada peça: se algum mudou no caminho, nada é gravado.
+
+### Horários marcados
+
+Mudar o dia ou a hora volta a situação para `open` e limpa `notified_at`, para o cliente ser avisado de novo. `POST /orders` com `appointmentId` marca o horário como atendido.
+
 ### Fora da loja
 
 - **Outra oficina:** `outsourced.cost_cents` entra no lucro pela ordem entregue. A despesa do pagamento é do tipo `outsourcing`, que `countsAsCost` ignora para não contar duas vezes. `undo` desfaz um passo por vez: pagamento, volta e envio.
@@ -287,6 +307,8 @@ A ordem guarda `discount_bps` ou `discount_cents`, nunca os dois. `applyDiscount
 ### Tempo e garantia
 
 `timeReport` soma o tempo entre as linhas de `order_stages`. O prazo para prometer é o valor que cobre `PROMISE_SHARE` das ordens, arredondado para cima. Para ordens anteriores à versão 0.8.0, a migração recria as etapas pelo histórico. `warrantyReport` atribui o retorno ao responsável pela ordem original.
+
+`sourceReport` agrupa clientes novos, ordens entregues e vendas por `customers.source`, e desconta as devoluções no dia em que acontecem.
 
 ### Código de barras
 
@@ -343,7 +365,7 @@ O navegador lê o arquivo e envia só as linhas. Com `check: true`, a rota faz a
 
 ### Exclusão dos dados de um cliente
 
-`erase` limpa os campos do cadastro e das ordens, troca o token do link, apaga fotos, assinaturas e os registros do histórico com texto livre, e troca o nome e o telefone no registro de mudanças. A linha do cliente continua, com `erased_at`, para não quebrar as ligações. A rota recusa com 409 quem tem ordem em andamento, saldo ou aparelho usado vendido à loja.
+`erase` limpa os campos do cadastro e das ordens, troca o token do link, apaga fotos, assinaturas, laudo, horários marcados com o mesmo telefone e os registros do histórico com texto livre, e troca o nome e o telefone no registro de mudanças. A linha do cliente continua, com `erased_at`, para não quebrar as ligações. A rota recusa com 409 quem tem ordem em andamento, saldo ou aparelho usado vendido à loja.
 
 ### Saldos em aberto
 
@@ -382,6 +404,7 @@ Todas as rotas começam com `/api` e trocam JSON, exceto o envio de fotos, que u
 | `POST /setup` | Cria o primeiro administrador. Funciona uma vez |
 | `POST /login`, `POST /logout` | Entrar e sair |
 | `POST /recover` | Troca a senha de um administrador com o código de recuperação |
+| `GET /logo` | Logo da loja em PNG |
 | `GET /public/:token` | Dados da ordem para o cliente |
 | `GET /public/:token/photos/:photo` | Foto da ordem |
 | `POST /public/:token/decision` | Aprova ou recusa o orçamento, com os itens escolhidos (`chosen`) |
@@ -394,7 +417,13 @@ Todas as rotas começam com `/api` e trocam JSON, exceto o envio de fotos, que u
 | `GET /search` | Busca geral (`q`), com até 6 resultados por tipo |
 | `GET /queue` | Fila de avisos |
 | `GET /team` | Administradores e técnicos ativos, para escolher o responsável |
-| `GET /agenda` | Ordens em aberto para 7 dias a partir de `from`, mais as atrasadas e as sem data |
+| `GET /agenda` | Ordens em aberto para 7 dias a partir de `from`, mais as atrasadas e as sem data, e os horários marcados |
+| `POST /appointments`, `GET /appointments/:id`, `PUT /appointments/:id` | Horários marcados. `POST /orders` aceita `appointmentId` |
+| `POST /appointments/:id/status`, `POST /appointments/:id/notices` | `open`, `done`, `missed` ou `canceled`, e registro do lembrete |
+| `GET /board` | Ordens abertas para o quadro (`mine`) |
+| `GET /shelves`, `PUT /orders/:id/shelf` | Lugares já usados e lugar do aparelho |
+| `PUT /orders/:id/report` | Laudo técnico (`text`, `verdict`) |
+| `GET /warranties` | Garantias de consertos e vendas (`state`: `active`, `soon` ou `expired`; `q`, `offset`; 100 por página) |
 | `GET /network` | Situação do acesso pela rede |
 | `POST /password` | Troca a própria senha |
 | `GET /customers`, `POST /customers` | Busca (`q`) e cadastro |
@@ -435,6 +464,7 @@ Todas as rotas começam com `/api` e trocam JSON, exceto o envio de fotos, que u
 | `POST /orders/:id/payments` | Pagamento ou devolução |
 | `POST /orders/:id/payments/:payment/void` | Estorno |
 | `GET /parts`, `POST /parts`, `PUT /parts/:id` | Estoque |
+| `PUT /parts/prices` | Reajuste em lote, tudo ou nada |
 | `GET /parts/:id/movements`, `POST /parts/:id/movements` | Movimentações |
 | `POST /parts/codes` | Cria código da loja para peças sem código (`ids`) |
 | `POST /parts/entries` | Entrada de várias peças, tudo ou nada |
@@ -463,6 +493,8 @@ As rotas de `/admin/cash` também aceitam a permissão `cash`, exceto reabrir o 
 |---|---|
 | `PUT /admin/shop` | Dados da loja |
 | `PUT /admin/theme` | Cor do sistema |
+| `PUT /admin/logo`, `DELETE /admin/logo` | Logo, em PNG de até 240 mil caracteres em base64 |
+| `PUT /admin/lists` | Listas de verificação, textos prontos e origens |
 | `GET /admin/audit` | Registro de mudanças (`area`, `offset`; 50 por página) |
 | `POST /admin/customers/merge` | Junta dois cadastros (`keep`, `remove`) |
 | `GET /admin/customers/:id/export`, `POST /admin/customers/:id/erase` | Cópia (`.zip`) e exclusão dos dados do cliente |
@@ -484,6 +516,7 @@ As rotas de `/admin/cash` também aceitam a permissão `cash`, exceto reabrir o 
 | `POST /admin/cash/:day/movements`, `POST /admin/cash/:day/movements/:id/void` | Sangria e reforço (`kind`: `out` ou `in`) |
 | `GET /admin/times`, `GET /admin/warranties` | Tempo de conserto e retornos em garantia (`from`, `to`) |
 | `GET /admin/reports` | Relatório (`from`, `to`) |
+| `GET /admin/sources` | Origem dos clientes (`from`, `to`) |
 | `GET /admin/profit` | Lucro por serviço, produto e marca (`from`, `to`) |
 | `GET /admin/export` | Planilha do período (`from`, `to`) |
 | `GET /admin/backup`, `POST /admin/backup` | Situação e cópia imediata |
@@ -537,6 +570,7 @@ O banco e as cópias locais **não são criptografados**, e a segunda cópia só
 | `tests/growth.test.ts` | Cliente e garantia na venda, trocas, permissões, validade, lista de compras, agenda, usados, lucro por item e cópia com senha |
 | `tests/credit.test.ts` | Opções, taxa por parcelas, venda a prazo, reserva, comissões, verificação na saída, metas, busca e fila de avisos |
 | `tests/outside.test.ts` | Desconto, sangria, outra oficina, reservas, peças com defeito, orçamento rápido, faturas, etiquetas, tempo, garantia e desfazer importação |
+| `tests/bench.test.ts` | Compatibilidade, reajuste, listas de verificação, logo, lugar, quadro, laudo, garantias, horários e origem |
 | `tests/data.test.ts` | Planilhas, privacidade e migração do banco |
 | `tests/lib.test.ts` | Funções da interface |
 
@@ -572,6 +606,8 @@ Cada instalação atende uma loja. Para várias, rode uma instância por loja, c
 - Sem nota fiscal, cobrança de cartão ou confirmação automática de Pix.
 - Sem recuperação de senha quando o único administrador perde também o código.
 - Sem exclusão de ordens pela tela. Um cliente pode ter os dados apagados, mas a linha continua no banco.
+- O laudo é um só por ordem, e alterar não guarda a versão anterior.
+- A agenda não impede dois horários iguais, só mostra quem já está marcado.
 - A venda a prazo não calcula juros nem multa.
 - O crédito dado pelo fornecedor é só um registro: não abate a próxima nota nem entra no caixa.
 - Fatura de empresa reúne ordens, não vendas de balcão.

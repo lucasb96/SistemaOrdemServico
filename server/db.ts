@@ -325,6 +325,32 @@ INSERT INTO order_stages (order_id, status, at) SELECT order_id, status, created
 CREATE TRIGGER orders_first_stage AFTER INSERT ON orders BEGIN INSERT INTO order_stages (order_id, status, at) VALUES (new.id, new.status, new.created_at); END;
 CREATE TRIGGER orders_next_stage AFTER UPDATE OF status ON orders WHEN old.status <> new.status
   BEGIN INSERT INTO order_stages (order_id, status, at) VALUES (new.id, new.status, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')); END;
+`, `
+-- Logo dos impressos. \`logo_at\` muda a cada troca, para o navegador não usar a antiga.
+ALTER TABLE shop ADD COLUMN logo BLOB;
+ALTER TABLE shop ADD COLUMN logo_at TEXT NOT NULL DEFAULT '';
+-- Vazio usa o que vem com o sistema.
+ALTER TABLE shop ADD COLUMN warranty_terms TEXT NOT NULL DEFAULT '';
+ALTER TABLE shop ADD COLUMN checklists TEXT NOT NULL DEFAULT '';
+ALTER TABLE shop ADD COLUMN ready_texts TEXT NOT NULL DEFAULT '';
+ALTER TABLE shop ADD COLUMN sources TEXT NOT NULL DEFAULT '';
+-- Prateleira ou caixa em que o aparelho está guardado.
+ALTER TABLE orders ADD COLUMN shelf TEXT NOT NULL DEFAULT '';
+ALTER TABLE orders ADD COLUMN report_text TEXT NOT NULL DEFAULT '';
+ALTER TABLE orders ADD COLUMN report_verdict TEXT NOT NULL DEFAULT '';
+ALTER TABLE orders ADD COLUMN report_day TEXT;
+ALTER TABLE orders ADD COLUMN report_user_id INTEGER REFERENCES users(id);
+CREATE INDEX orders_warranty_until ON orders(warranty_until) WHERE warranty_until IS NOT NULL;
+-- Modelos em que a peça serve, separados por vírgula.
+ALTER TABLE parts ADD COLUMN fits TEXT NOT NULL DEFAULT '';
+ALTER TABLE customers ADD COLUMN source TEXT NOT NULL DEFAULT '';
+-- Horário marcado na loja ou visita. Quem marca pode ainda não ter cadastro.
+CREATE TABLE appointments (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL REFERENCES users(id), kind TEXT NOT NULL CHECK (kind IN ('shop','visit')), name TEXT NOT NULL, phone TEXT NOT NULL, address TEXT NOT NULL,
+  device_type TEXT NOT NULL, model TEXT NOT NULL, notes TEXT NOT NULL, day TEXT NOT NULL, time TEXT NOT NULL, technician_id INTEGER REFERENCES users(id),
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','done','missed','canceled')), order_id INTEGER REFERENCES orders(id), notified_at TEXT, created_at TEXT NOT NULL
+);
+CREATE INDEX appointments_day ON appointments(day);
 `];
 export const SCHEMA_VERSION = MIGRATIONS.length;
 

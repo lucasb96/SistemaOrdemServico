@@ -4,7 +4,7 @@ import { Link, useParams } from 'react-router';
 import { type CommissionDetail, type CommissionList, type CommissionPending, type Method, METHOD_LABEL, METHODS, money } from '../../shared/domain.ts';
 import { useSession } from '../App.tsx';
 import { api, formatDate, formatDateTime, osNumber, today, useAction, useGet } from '../lib.ts';
-import { Alert, Empty, Loading, PageHead } from '../ui.tsx';
+import { Alert, Empty, Letterhead, Loading, PageHead } from '../ui.tsx';
 import { AdminOnly } from './Finance.tsx';
 
 export const Commissions = () => <AdminOnly><CommissionsPage /></AdminOnly>;
@@ -58,7 +58,7 @@ function Statement() {
   return (
     <div className="sheet">
       <div className="actions no-print"><Link className="btn" to="/comissoes">Voltar</Link><button className="btn primary" onClick={() => window.print()}>Imprimir ou salvar em PDF</button></div>
-      <header className="split"><div><h1>{shop.name}</h1><p>{[shop.address, shop.phone].filter(Boolean).join(', ')}</p></div><div className="num"><h1>Comissão</h1><p>{formatDate(p.day)}</p></div></header>
+      <Letterhead><div className="num"><h1>Comissão</h1><p>{formatDate(p.day)}</p></div></Letterhead>
       {p.voided && <p><strong>PAGAMENTO CANCELADO</strong></p>}
       <dl><div><dt>Técnico</dt><dd>{p.name}</dd></div><div><dt>Entregas até</dt><dd>{formatDate(p.until)}</dd></div><div><dt>Forma</dt><dd>{p.method ? METHOD_LABEL[p.method] : 'Paga fora do caixa'}</dd></div></dl>
       <table className="lines"><thead><tr><th>Ordem</th><th className="num">Valor</th><th className="num">Comissão</th></tr></thead>

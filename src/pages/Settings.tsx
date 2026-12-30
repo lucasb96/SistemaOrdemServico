@@ -1,6 +1,6 @@
-import { CreditCard, DatabaseBackup, History, KeyRound, MessageCircle, Palette, Smartphone, Store } from 'lucide-react';
+import { CreditCard, DatabaseBackup, History, KeyRound, ListChecks, MessageCircle, Palette, Smartphone, Store } from 'lucide-react';
 import { type FormEvent, useEffect, useState } from 'react';
-import { type BackupStatus, COMMISSION_BASE_LABEL, COMMISSION_BASES, creditBps, MAX_CARD_INSTALLMENTS, type NetworkStatus } from '../../shared/domain.ts';
+import { warrantyTerms, type BackupStatus, COMMISSION_BASE_LABEL, COMMISSION_BASES, creditBps, MAX_CARD_INSTALLMENTS, type NetworkStatus } from '../../shared/domain.ts';
 import { PIX_KEY_LABEL, PIX_KEY_TYPES, pixKeyType } from '../../shared/pix.ts';
 import { Link, useParams } from 'react-router';
 import { useSession } from '../App.tsx';
@@ -12,9 +12,10 @@ import { Appearance } from './Appearance.tsx';
 import { Audit } from './Audit.tsx';
 import { Messages } from './Messages.tsx';
 import { Recovery } from './Recovery.tsx';
+import { ServiceLists } from './ServiceLists.tsx';
 
 const SECTIONS = [
-  ['loja', 'Loja', Store], ['aparencia', 'Aparência', Palette], ['cobranca', 'Cobrança', CreditCard], ['mensagens', 'Mensagens', MessageCircle],
+  ['loja', 'Loja', Store], ['aparencia', 'Aparência', Palette], ['atendimento', 'Atendimento', ListChecks], ['cobranca', 'Cobrança', CreditCard], ['mensagens', 'Mensagens', MessageCircle],
   ['celulares', 'Celulares', Smartphone], ['backup', 'Backup', DatabaseBackup], ['seguranca', 'Segurança', KeyRound], ['mudancas', 'Mudanças', History],
 ] as const;
 
@@ -29,7 +30,7 @@ export function Settings() {
       <div className="settings">
         <nav className="sections" aria-label="Seções dos ajustes">{SECTIONS.map(([key, label, Icon]) => (
           <Link key={key} to={`/ajustes/${key}`} className={key === section ? 'active' : undefined} aria-current={key === section ? 'page' : undefined}><Icon aria-hidden />{label}</Link>))}</nav>
-        <div className="stack">{section === 'loja' ? <ShopForm /> : section === 'aparencia' ? <Appearance /> : section === 'cobranca' ? <ChargeForm /> : section === 'mensagens' ? <Messages />
+        <div className="stack">{section === 'loja' ? <ShopForm /> : section === 'aparencia' ? <Appearance /> : section === 'atendimento' ? <ServiceLists /> : section === 'cobranca' ? <ChargeForm /> : section === 'mensagens' ? <Messages />
           : section === 'celulares' ? <NetworkAccess /> : section === 'backup' ? <Backup /> : section === 'seguranca' ? <><Password /><Recovery /></> : <Audit />}</div>
       </div>
     </>
@@ -70,6 +71,7 @@ function ShopForm() {
       </div>
       <Field label="Endereço do sistema na internet" name="publicUrl" type="url" placeholder="https://" defaultValue={shop.publicUrl} hint="Usado no link de acompanhamento enviado ao cliente" error={error} />
       <Area label="Condições impressas na ordem" name="terms" rows={5} maxLength={4000} defaultValue={shop.terms} error={error} />
+      <Area label="Condições do termo de garantia" name="warrantyTerms" rows={9} maxLength={4000} defaultValue={warrantyTerms(shop)} hint="Apague tudo e salve para voltar ao texto do sistema. Confira com quem cuida da parte jurídica da loja." error={error} />
       <Alert error={error} />
       <div><button className="btn primary" disabled={busy}>Salvar</button></div>
     </form>

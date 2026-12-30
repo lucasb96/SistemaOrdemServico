@@ -1,7 +1,7 @@
 /** Relatórios de tempo de conserto e de custo dos retornos em garantia. */
 import type { DatabaseSync } from 'node:sqlite';
 import type { Hono } from 'hono';
-import { PROMISE_SHARE, type StageTime, type Status, STATUSES, type TimeReport, type User, type WarrantyReport } from '../shared/domain.ts';
+import { PROMISE_SHARE, type SourceReport, type StageTime, type Status, STATUSES, type TimeReport, type User, type WarrantyReport } from '../shared/domain.ts';
 import { addDays, dayStart, queries } from './http.ts';
 import { periodSchema } from './management.ts';
 
@@ -67,7 +67,25 @@ export function warrantyReport(db: DatabaseSync, from: string, to: string): Warr
   };
 }
 
+/** Clientes novos, ordens entregues e vendas do período, pela origem do cliente. */
+export function sourceReport(db: DatabaseSync, from: string, to: string): SourceReport {
+  const { all } = queries(db);
+  const range = [dayStart(from), dayStart(addDays(to, 1))] as const;
+  const rows = new Map<string, SourceReport['sources'][number]>();
+  const row = (source: string) => { const key = source.toLowerCase(); const found = rows.get(key) ?? { name: source || 'Não informado', customers: 0, orders: 0, sales: 0, billedCents: 0 }; rows.set(key, found); return found; };
+  for (const c of all<{ source: string; n: number }>('SELECT source, COUNT(*) n FROM customers WHERE created_at >= ? AND created_at < ? GROUP BY source', ...range)) row(c.source).customers += c.n;
+  for (const o of all<{ source: string; n: number; cents: number }>(`SELECT c.source, COUNT(DISTINCT o.id) n, COALESCE(SUM(l.total_cents), 0) cents FROM orders o JOIN customers c ON c.id = o.customer_id LEFT JOIN order_lines l ON l.order_id = o.id
+    WHERE o.status = 'delivered' AND o.quote_status <> 'rejected' AND o.delivered_at >= ? AND o.delivered_at < ? GROUP BY c.source`, ...range)) { const r = row(o.source); r.orders += o.n; r.billedCents += o.cents; }
+  for (const s of all<{ source: string; n: number; cents: number }>(`SELECT c.source, COUNT(DISTINCT s.id) n, COALESCE(SUM(i.quantity * i.unit_cents - i.discount_cents), 0) cents FROM sales s JOIN customers c ON c.id = s.customer_id JOIN sale_items i ON i.sale_id = s.id
+    WHERE s.voided_at IS NULL AND s.day BETWEEN ? AND ? GROUP BY c.source`, from, to)) { const r = row(s.source); r.sales += s.n; r.billedCents += s.cents; }
+  // A devolução diminui a origem no dia em que acontece, como no relatório principal.
+  for (const b of all<{ source: string; cents: number }>(`SELECT c.source, COALESCE(SUM(ri.quantity * i.unit_cents - ri.discount_cents), 0) cents FROM sale_returns r JOIN sale_return_items ri ON ri.return_id = r.id JOIN sale_items i ON i.id = ri.sale_item_id
+    JOIN sales s ON s.id = r.sale_id JOIN customers c ON c.id = s.customer_id WHERE r.voided_at IS NULL AND r.day BETWEEN ? AND ? GROUP BY c.source`, from, to)) row(b.source).billedCents -= b.cents;
+  return { sources: [...rows.values()].sort((a, b) => b.billedCents - a.billedCents || b.customers - a.customers || a.name.localeCompare(b.name)), unknown: rows.get('')?.customers ?? 0 };
+}
+
 export function registerInsightRoutes(api: Hono<{ Variables: { user: User } }>, db: DatabaseSync) {
   api.get('/admin/times', (c) => { const { from, to } = periodSchema.parse(c.req.query()); return c.json(timeReport(db, from, to)); });
   api.get('/admin/warranties', (c) => { const { from, to } = periodSchema.parse(c.req.query()); return c.json(warrantyReport(db, from, to)); });
+  api.get('/admin/sources', (c) => { const { from, to } = periodSchema.parse(c.req.query()); return c.json(sourceReport(db, from, to)); });
 }

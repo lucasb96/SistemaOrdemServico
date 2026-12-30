@@ -124,19 +124,78 @@ type PixShop = Pick<Shop, 'name' | 'pixKey' | 'pixCity'>;
 export const shopPix = (shop: PixShop, reference: string, cents: number) =>
   (shop.pixKey && cents > 0 ? pixPayload({ key: shop.pixKey, name: shop.name, city: shop.pixCity, cents, reference }) : null);
 
-/** Testes feitos na entrada, na frente do cliente, e repetidos antes da entrega. */
-export const CHECKS = ['screen', 'camera', 'sound', 'buttons', 'charging'] as const;
-export type Check = (typeof CHECKS)[number];
-export const CHECK_LABEL: Record<Check, string> = {
+/** Testes feitos na entrada, na frente do cliente, e repetidos antes da entrega. Estes vêm com o sistema; os que a loja cria são guardados pelo próprio nome. */
+const CHECK_LABEL: Record<string, string> = {
   screen: 'Tela e toque', camera: 'Câmera', sound: 'Som e microfone', buttons: 'Botões', charging: 'Carregamento',
+};
+export const checkLabel = (key: string) => (Object.hasOwn(CHECK_LABEL, key) ? CHECK_LABEL[key]! : key);
+export const checkKey = (label: string) => Object.keys(CHECK_LABEL).find((k) => plain(CHECK_LABEL[k]!) === plain(label)) ?? label;
+/** Lista de testes de um tipo de aparelho. `device` vazio vale para os tipos sem lista própria. */
+export interface ChecklistSetup { device: string; checks: string[] }
+export const DEFAULT_CHECKLISTS: ChecklistSetup[] = [{ device: '', checks: Object.keys(CHECK_LABEL) }];
+/** Sugestões ao criar a lista de um tipo. */
+export const CHECK_IDEAS: Record<string, string[]> = {
+  Celular: ['Tela e toque', 'Câmera', 'Som e microfone', 'Botões', 'Carregamento', 'Wi-Fi e Bluetooth', 'Chip e sinal', 'Biometria ou rosto', 'Sinais de líquido'],
+  Notebook: ['Liga', 'Tela', 'Teclado', 'Touchpad', 'Entradas USB', 'Webcam', 'Som e microfone', 'Wi-Fi', 'Bateria e carregador', 'Dobradiças'],
+  Computador: ['Liga', 'Vídeo', 'Entradas USB', 'Rede', 'Som', 'Ruído ou superaquecimento'],
+  Tablet: ['Tela e toque', 'Câmera', 'Som e microfone', 'Botões', 'Carregamento', 'Wi-Fi'],
+  Console: ['Liga', 'Imagem na TV', 'Leitor de disco', 'Controle', 'Rede', 'Ruído ou superaquecimento'],
+  Impressora: ['Liga', 'Puxa o papel', 'Qualidade da impressão', 'Scanner', 'Conexão'],
+  TV: ['Liga', 'Imagem', 'Som', 'Entradas HDMI', 'Controle remoto', 'Rede'],
+};
+export const checksFor = (setups: ChecklistSetup[], deviceType: string) => {
+  const type = plain(deviceType.trim());
+  return (setups.find((s) => s.device && plain(s.device) === type) ?? setups.find((s) => !s.device) ?? DEFAULT_CHECKLISTS[0]!).checks;
 };
 export const CHECK_RESULTS = ['ok', 'fail', 'untested'] as const;
 export type CheckResult = (typeof CHECK_RESULTS)[number];
 export const CHECK_RESULT_LABEL: Record<CheckResult, string> = { ok: 'Funciona', fail: 'Com defeito', untested: 'Não testado' };
-export type Checklist = Record<Check, CheckResult>;
+export type Checklist = Record<string, CheckResult>;
+/** Testes que aparecem em qualquer uma das listas, na ordem em que foram feitos. */
+export const checksOf = (...lists: (Checklist | null | undefined)[]) => [...new Set(lists.flatMap((list) => Object.keys(list ?? {})))];
 
-export interface Part { id: number; name: string; sku: string; quantity: number; minQuantity: number; costCents: number; priceCents: number; active: boolean; supplier: string;
+export const TEXT_KINDS = ['issue', 'condition', 'diagnosis', 'report'] as const;
+export type TextKind = (typeof TEXT_KINDS)[number];
+export const TEXT_LABEL: Record<TextKind, string> = { issue: 'Defeito relatado', condition: 'Estado do aparelho', diagnosis: 'Diagnóstico', report: 'Laudo técnico' };
+export type ReadyTexts = Record<TextKind, string[]>;
+export const DEFAULT_TEXTS: ReadyTexts = {
+  issue: ['Não liga', 'Não carrega', 'Tela quebrada', 'Bateria acaba rápido', 'Caiu na água'],
+  condition: ['Sem marcas de uso', 'Riscos leves', 'Tela trincada', 'Tampa trincada', 'Amassado no canto'],
+  diagnosis: ['Bateria com desgaste. Recomendada a troca.', 'Tela danificada. Placa sem defeito aparente.', 'Conector de carga com defeito.', 'Oxidação por contato com líquido.'],
+  report: ['O aparelho apresenta sinais de contato com líquido, com oxidação na placa.', 'O dano é compatível com queda ou impacto.', 'Não há sinais de mau uso.', 'O custo do conserto se aproxima do valor de um aparelho equivalente.'],
+};
+export const DEFAULT_SOURCES = ['Indicação', 'Instagram', 'Google', 'Passou na frente', 'WhatsApp', 'Outro'];
+export const DEFAULT_WARRANTY_TERMS = `A garantia cobre o serviço e as peças descritos neste termo, até a data indicada.
+
+Ela não cobre defeitos sem relação com este conserto, nem danos causados por queda, impacto, líquido, uso de carregador inadequado ou abertura do aparelho por outra pessoa.
+
+Para usar a garantia, traga o aparelho à loja com este termo ou informe o número da ordem. A loja avalia o defeito e refaz o serviço sem custo quando ele estiver coberto.
+
+Este termo não diminui os direitos previstos no Código de Defesa do Consumidor.`;
+export const warrantyTerms = (shop: Pick<Shop, 'warrantyTerms'>) => shop.warrantyTerms || DEFAULT_WARRANTY_TERMS;
+
+export interface Part { id: number; name: string; sku: string; quantity: number; minQuantity: number; costCents: number; priceCents: number; active: boolean; supplier: string; /** Modelos em que serve, separados por vírgula. */ fits: string;
   /** Separadas para ordens aprovadas que ainda não começaram. Fazem parte de `quantity`. */ reserved: number }
+const modelKey = (text: string) => plain(text).replace(/\b\d+\s?(gb|tb)\b/g, ' ').replace(/[^a-z0-9+]+/g, ' ').trim();
+/** Diz se a peça serve no aparelho. "A12" vale para "Galaxy A12", mas "iPhone 12" não vale para "iPhone 12 Pro". */
+export function fitsDevice(part: Pick<Part, 'fits'>, device: { brand: string; model: string }) {
+  const model = modelKey(device.model);
+  if (!model) return false;
+  const full = `${modelKey(device.brand)} ${model}`.trim();
+  return part.fits.split(/[,;\n]/).map(modelKey).some((fit) => fit !== '' && (fit === model || full.endsWith(` ${fit}`) || full === fit || fit.endsWith(` ${model}`)));
+}
+export const ROUNDINGS = ['none', 'whole', 'ninety'] as const;
+export type Rounding = (typeof ROUNDINGS)[number];
+export const ROUNDING_LABEL: Record<Rounding, string> = { none: 'Não arredondar', whole: 'Para cima, sem centavos', ninety: 'Para cima, terminando em ,90' };
+/** `price`: muda o preço atual. `cost`: refaz o preço a partir do custo. */
+export interface PriceRule { base: 'price' | 'cost'; bps: number; rounding: Rounding }
+/** Preço novo, ou o atual quando não há de onde calcular. */
+export function adjustPrice(p: Pick<Part, 'priceCents' | 'costCents'>, { base, bps, rounding }: PriceRule) {
+  const from = base === 'cost' ? p.costCents : p.priceCents;
+  if (!from) return p.priceCents;
+  const cents = Math.max(0, Math.round((from * (10_000 + bps)) / 10_000));
+  return rounding === 'whole' ? Math.ceil(cents / 100) * 100 : rounding === 'ninety' ? Math.max(0, Math.ceil((cents - 90) / 100)) * 100 + 90 : cents;
+}
 /** Peça de uma ordem aprovada: quanto falta retirar e quanto disso já está separado no estoque. */
 export interface Reservation { partId: number; name: string; needed: number; covered: number }
 /** O que falta comprar: peça do estoque ou, com `orderId`, a peça anotada em uma ordem. */
@@ -330,11 +389,14 @@ export interface Shop {
   /** Taxa do crédito de 2 a 12 parcelas. `null` usa a do número de parcelas anterior. */ installmentFees: (number | null)[];
   /** Validade do orçamento e garantia da venda de balcão. Zero desliga. */
   quoteDays: number; saleWarrantyDays: number;
+  /** Muda a cada troca da imagem. Vazio: sem logo. */ logo: string; /** Vazio usa o texto do sistema. */ warrantyTerms: string;
+  checklists: ChecklistSetup[]; readyTexts: ReadyTexts; sources: string[];
 }
+export const logoUrl = (shop: Pick<Shop, 'logo'>) => `/api/logo?v=${encodeURIComponent(shop.logo)}`;
 /** Acesso por outros aparelhos na rede da loja. `fixed`: definido fora do sistema, pela variável HOST. */
 export interface NetworkStatus { enabled: boolean; url: string | null; fixed: boolean }
 export interface Session { needsSetup: boolean; user: User | null; shop: Shop; /** Administrador que ainda não gerou o código para o caso de esquecer a senha. */ needsRecovery: boolean }
-export interface Customer { id: number; name: string; phone: string; email: string; document: string; notes: string; createdAt: string; /** Dia em que os dados foram apagados a pedido do cliente. */ erasedAt?: string | null; /** Empresa com fatura: dias para o vencimento. */ billingDays?: number | null }
+export interface Customer { id: number; name: string; phone: string; email: string; document: string; notes: string; createdAt: string; /** Como conheceu a loja. */ source: string; /** Dia em que os dados foram apagados a pedido do cliente. */ erasedAt?: string | null; /** Empresa com fatura: dias para o vencimento. */ billingDays?: number | null }
 export interface OrderEvent { id: number; message: string; public: boolean; author: string | null; createdAt: string }
 
 export interface OrderSummary {
@@ -342,8 +404,43 @@ export interface OrderSummary {
   customerName: string; customerPhone: string; dueDate: string | null; createdAt: string; totalCents: number; technicianName: string | null; technicianId: number | null;
   /** Último dia em que o cliente pode aprovar pelo link. */
   quoteUntil: string | null;
+  /** Onde o aparelho está guardado. */ shelf: string;
 }
-export interface Agenda { from: string; to: string; team: { id: number; name: string }[]; orders: OrderSummary[] }
+export interface Agenda { from: string; to: string; team: { id: number; name: string }[]; orders: OrderSummary[]; appointments: Appointment[] }
+
+export type AppointmentKind = 'shop' | 'visit';
+export const APPOINTMENT_LABEL: Record<AppointmentKind, string> = { shop: 'Na loja', visit: 'Visita' };
+export type AppointmentStatus = 'open' | 'done' | 'missed' | 'canceled';
+/** Horário marcado, na loja ou no endereço do cliente. */
+export interface Appointment {
+  id: number; kind: AppointmentKind; name: string; phone: string; address: string; deviceType: string; model: string; notes: string; day: string; time: string;
+  technicianId: number | null; technicianName: string | null; status: AppointmentStatus; orderId: number | null; notifiedAt: string | null; createdAt: string; author: string;
+}
+
+/** Quadro das ordens abertas. `since`: quando entrou na situação atual. */
+export interface BoardOrder extends OrderSummary { quoteStatus: QuoteStatus; since: string }
+export const BOARD: { key: string; label: string; statuses: Status[] }[] = [
+  { key: 'received', label: 'Recebidos', statuses: ['received'] }, { key: 'diagnosing', label: 'Em análise', statuses: ['diagnosing'] }, { key: 'awaiting', label: 'Aguardando aprovação', statuses: ['awaiting_approval'] },
+  { key: 'answered', label: 'Cliente respondeu', statuses: ['approved', 'rejected'] }, { key: 'waiting_part', label: 'Aguardando peça', statuses: ['waiting_part'] }, { key: 'repairing', label: 'Em conserto', statuses: ['repairing'] }, { key: 'ready', label: 'Prontos', statuses: ['ready'] },
+];
+
+export const VERDICTS = ['repairable', 'uneconomical', 'unrepairable'] as const;
+export type Verdict = (typeof VERDICTS)[number];
+export const VERDICT_LABEL: Record<Verdict, string> = { repairable: 'O aparelho tem conserto', uneconomical: 'O conserto não compensa', unrepairable: 'O aparelho não tem conserto' };
+/** Laudo técnico, para seguro, empresa ou o próprio cliente. */
+export interface TechReport { text: string; verdict: Verdict | ''; day: string; author: string }
+
+/** Garantia de conserto ou de venda de balcão. */
+export interface WarrantyItem { kind: 'order' | 'sale'; id: number; description: string; customerId: number | null; customerName: string | null; customerPhone: string | null; since: string; until: string }
+export const WARRANTY_STATES = ['active', 'soon', 'expired'] as const;
+export type WarrantyState = (typeof WARRANTY_STATES)[number];
+export interface WarrantyList { items: WarrantyItem[]; counts: Record<WarrantyState, number>; hasMore: boolean }
+/** Com quantos dias a garantia aparece como perto do fim, e por quantos as vencidas ainda aparecem. */
+export const WARRANTY_SOON_DAYS = 15;
+export const WARRANTY_PAST_DAYS = 90;
+
+/** De onde vieram os clientes e quanto cada origem trouxe no período. */
+export interface SourceReport { sources: { name: string; customers: number; orders: number; sales: number; billedCents: number }[]; /** Clientes novos sem a resposta. */ unknown: number }
 export interface OrderList { orders: OrderSummary[]; hasMore: boolean; counts: Partial<Record<Status, number>> }
 
 /** `since` é a data que põe a ordem no grupo: previsão, envio do orçamento ou quando ficou pronta. */
@@ -356,6 +453,7 @@ export interface Dashboard {
   parts: DashboardPart[]; debts: { count: number; cents: number }; forgotten: number;
   /** Contas vencidas ou perto de vencer. Só para administradores. */
   bills: { count: number; cents: number; late: number } | null;
+  /** Horários marcados para hoje e os que passaram sem resposta. */ appointments: Appointment[];
   late: DashboardOrder[]; today: DashboardOrder[]; waiting: DashboardOrder[]; ready: DashboardOrder[]; lowParts: Pick<Part, 'id' | 'name' | 'quantity' | 'minQuantity'>[];
 }
 
@@ -368,7 +466,7 @@ export interface QueueItem {
   kind: MessageKind; since: string; lastNotice: string | null; cents: number;
   /** Só um destes vem preenchido. `loaner` é o aparelho reserva que está com o cliente da ordem. */
   order: (Pick<DashboardOrder, 'id' | 'token' | 'status' | 'deviceType' | 'brand' | 'model' | 'customerName' | 'customerPhone' | 'quoteUntil'> & { loaner?: string }) | null;
-  installment: OpenInstallment | null; estimate: Estimate | null; invoice: CompanyInvoice | null;
+  installment: OpenInstallment | null; estimate: Estimate | null; invoice: CompanyInvoice | null; appointment: Appointment | null;
 }
 
 /** Peça com defeito a acertar com o fornecedor. */
@@ -437,7 +535,7 @@ export interface OrderDetail extends Omit<OrderSummary, 'customerName' | 'custom
   warrantyOf: number | null; warrantyUntil: string | null; warrantyOrders: number[]; payments: Payment[];
   diagnosticFeeCents: number; checklist: Checklist | null; checklistOut: Checklist | null; reservations: Reservation[];
   discountBps: number; discountCents: number; outsourced: Outsourced[]; loans: Loan[]; claims: Claim[]; /** Fatura da empresa em que a ordem entrou. */ invoiceId: number | null;
-  unlock: Unlock | null; signatures: Signature[]; partWait: PartWait | null;
+  unlock: Unlock | null; signatures: Signature[]; partWait: PartWait | null; report: TechReport | null;
   customer: Customer; items: Item[]; events: OrderEvent[]; photos: Photo[];
 }
 
@@ -448,5 +546,5 @@ export interface PublicOrder {
   diagnosticFeeCents: number; checklist: Checklist | null; checklistOut: Checklist | null; pix: string | null; quoteUntil: string | null;
   photos: Photo[];
   events: Pick<OrderEvent, 'id' | 'message' | 'createdAt'>[];
-  shop: Pick<Shop, 'name' | 'phone' | 'address' | 'themeColor'>;
+  shop: Pick<Shop, 'name' | 'phone' | 'address' | 'themeColor' | 'logo'>;
 }

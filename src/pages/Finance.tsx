@@ -171,7 +171,7 @@ function ReportsPage() {
   return (
     <>
       <PageHead title="Relatórios" subtitle="Resultado do período escolhido."><RangeFields range={range} onChange={setRange} /><Export {...range} /></PageHead>
-      <nav className="actions" aria-label="Outros relatórios"><Link className="btn" to={`/relatorios/lucro${query}`}>O que dá mais lucro</Link><Link className="btn" to={`/relatorios/tempo${query}`}>Tempo de conserto</Link><Link className="btn" to={`/relatorios/garantia${query}`}>Retornos em garantia</Link></nav>
+      <nav className="actions" aria-label="Outros relatórios"><Link className="btn" to={`/relatorios/lucro${query}`}>O que dá mais lucro</Link><Link className="btn" to={`/relatorios/tempo${query}`}>Tempo de conserto</Link><Link className="btn" to={`/relatorios/garantia${query}`}>Retornos em garantia</Link><Link className="btn" to={`/relatorios/origem${query}`}>Origem dos clientes</Link></nav>
       <GoalCard />
       {!r || !totals ? <Loading error={error} retry={reload} /> : <div className="reports" aria-busy={loading}>
         <section className="card stack"><h2>Lucro do período</h2>

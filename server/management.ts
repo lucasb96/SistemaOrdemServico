@@ -8,6 +8,7 @@ import {
 } from '../shared/domain.ts';
 import { internalCode } from '../shared/barcode.ts';
 import { requires } from './access.ts';
+import { appointmentsOf } from './appointments.ts';
 import { type Audit, describeChanges } from './audit.ts';
 import { openBills } from './bills.ts';
 import { cardInstallments, openInstallments, receiptsOf } from './credit.ts';
@@ -38,7 +39,7 @@ interface Deps {
 
 const PAYMENT = `SELECT p.id, p.order_id orderId, p.kind, p.method, p.installments, p.amount_cents amountCents, p.day, p.created_at createdAt,
   p.voided_at IS NOT NULL voided, u.name author FROM payments p JOIN users u ON u.id = p.user_id`;
-const PART = `SELECT id, name, sku, quantity, min_quantity minQuantity, cost_cents costCents, price_cents priceCents, active, supplier FROM parts`;
+const PART = `SELECT id, name, sku, quantity, min_quantity minQuantity, cost_cents costCents, price_cents priceCents, active, supplier, fits FROM parts`;
 const br = (d: string) => d.split('-').reverse().join('/');
 const day = z.iso.date('Data inválida.');
 export const periodSchema = z.object({ from: day, to: day }).refine((v) => v.from <= v.to, 'A data inicial deve vir antes da final.');
@@ -103,6 +104,7 @@ export function registerStaffRoutes(api: Hono<Env>, db: DatabaseSync, { orderRow
     const soon = c.var.user.role === 'admin' ? openBills(db).filter((b) => b.due <= addDays(today, BILL_WARNING_DAYS)) : null;
     const result: Dashboard = {
       outside: outsideCount(db),
+      appointments: appointmentsOf(db, "a.status = 'open' AND a.day <= ? ORDER BY a.day, a.time, a.id LIMIT 50", today),
       queue: messageQueue(db, summary).length,
       forgotten: forgottenOrders(db, summary).length,
       bills: soon && { count: soon.length, cents: soon.reduce((n, b) => n + b.amountCents, 0), late: soon.filter((b) => b.due < today).length },
@@ -160,7 +162,7 @@ export function registerStaffRoutes(api: Hono<Env>, db: DatabaseSync, { orderRow
 
   // ---------- Estoque ----------
   const partSchema = z.object({
-    name: required(200), sku: text(60).default(''), minQuantity: z.int().min(0).max(99999), costCents: cents, priceCents: cents, active: z.boolean().default(true), supplier: text(200).default(''),
+    name: required(200), sku: text(60).default(''), minQuantity: z.int().min(0).max(99999), costCents: cents, priceCents: cents, active: z.boolean().default(true), supplier: text(200).default(''), fits: text(1000).default(''),
   });
   const quantity = z.int().min(-99999).max(99999);
 
@@ -175,23 +177,39 @@ export function registerStaffRoutes(api: Hono<Env>, db: DatabaseSync, { orderRow
     if (v.costCents || v.priceCents) requires(c, 'prices');
     checkCode(db, v.sku);
     const id = transaction(db, () => {
-      const partId = Number(run('INSERT INTO parts (name, sku, quantity, min_quantity, cost_cents, price_cents, supplier) VALUES (?, ?, 0, ?, ?, ?, ?)',
-        v.name, v.sku, v.minQuantity, v.costCents, v.priceCents, v.supplier).lastInsertRowid);
+      const partId = Number(run('INSERT INTO parts (name, sku, quantity, min_quantity, cost_cents, price_cents, supplier, fits) VALUES (?, ?, 0, ?, ?, ?, ?, ?)',
+        v.name, v.sku, v.minQuantity, v.costCents, v.priceCents, v.supplier, v.fits).lastInsertRowid);
       if (v.quantity) moveStock(db, partId, c.var.user.id, v.quantity, 'Estoque inicial');
       return partId;
     });
     return c.json({ id }, 201);
   });
+  /** Reajuste em lote. `from` é o preço que a pessoa viu, para não passar por cima de outra mudança. */
+  api.put('/parts/prices', async (c) => {
+    requires(c, 'prices');
+    const v = await body(c, z.object({ rule: required(200), items: z.array(z.object({ id: z.int(), from: cents, to: cents })).min(1, 'Escolha pelo menos uma peça.').max(1000) }));
+    transaction(db, () => {
+      const lines = v.items.map(({ id, from, to }) => {
+        const part = get<{ name: string; price: number }>('SELECT name, price_cents price FROM parts WHERE id = ?', id) ?? fail(404, 'Peça não encontrada.');
+        if (part.price !== from) fail(409, `O preço de ${part.name} mudou enquanto você conferia. Atualize a página e confira de novo.`);
+        run('UPDATE parts SET price_cents = ? WHERE id = ?', to, id);
+        return `${part.name}: de ${money(from)} para ${money(to)}`;
+      });
+      const shown = lines.slice(0, 50).join('; ');
+      audit(c.var.user.id, 'stock', `Reajuste de ${lines.length} ${lines.length === 1 ? 'preço' : 'preços'} (${v.rule}). ${shown}${lines.length > 50 ? `; e mais ${lines.length - 50}` : ''}`);
+    });
+    return c.json({ ok: true });
+  });
   api.put('/parts/:id', async (c) => {
-    const v = await body(c, partSchema);
+    const v = await body(c, partSchema.extend({ fits: text(1000).optional() }));
     if (!can(c.var.user, 'stock')) requires(c, 'prices');
-    const row = get<Omit<Part, 'id' | 'quantity' | 'reserved'>>('SELECT name, sku, min_quantity minQuantity, cost_cents costCents, price_cents priceCents, active, supplier FROM parts WHERE id = ?', idParam(c)) ?? fail(404, 'Peça não encontrada.');
+    const row = get<Omit<Part, 'id' | 'quantity' | 'reserved' | 'fits'>>('SELECT name, sku, min_quantity minQuantity, cost_cents costCents, price_cents priceCents, active, supplier FROM parts WHERE id = ?', idParam(c)) ?? fail(404, 'Peça não encontrada.');
     const before = { ...row, active: Boolean(row.active) };
     if (before.costCents !== v.costCents || before.priceCents !== v.priceCents) requires(c, 'prices');
     // Repetições antigas não impedem de mudar o preço ou o nome.
     if (v.active && (before.sku !== v.sku || !before.active)) checkCode(db, v.sku, idParam(c));
-    run('UPDATE parts SET name = ?, sku = ?, min_quantity = ?, cost_cents = ?, price_cents = ?, active = ?, supplier = ? WHERE id = ?',
-      v.name, v.sku, v.minQuantity, v.costCents, v.priceCents, v.active ? 1 : 0, v.supplier, idParam(c));
+    run('UPDATE parts SET name = ?, sku = ?, min_quantity = ?, cost_cents = ?, price_cents = ?, active = ?, supplier = ?, fits = COALESCE(?, fits) WHERE id = ?',
+      v.name, v.sku, v.minQuantity, v.costCents, v.priceCents, v.active ? 1 : 0, v.supplier, v.fits ?? null, idParam(c));
     const changed = describeChanges(before, v, { name: ['Nome'], sku: ['Código'], costCents: ['Custo', money], priceCents: ['Preço', money], minQuantity: ['Aviso de reposição'], active: ['Em uso', yesNo] });
     if (changed) audit(c.var.user.id, 'stock', `${before.name}: ${changed}`);
     return c.json({ ok: true });

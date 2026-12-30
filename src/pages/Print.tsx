@@ -2,7 +2,7 @@ import { Link, useParams } from 'react-router';
 import { type OrderDetail, STATUS_LABEL } from '../../shared/domain.ts';
 import { useSession } from '../App.tsx';
 import { deviceName, feeText, formatDate, money, osNumber, useGet } from '../lib.ts';
-import { Loading } from '../ui.tsx';
+import { Letterhead, Loading } from '../ui.tsx';
 import { checklistTitle, ChecklistView } from './Checklist.tsx';
 import { ItemList } from './Order.tsx';
 import { balanceOf, paidOf } from './Payments.tsx';
@@ -19,8 +19,8 @@ export function Print() {
   return (
     <div className="sheet">
       <div className="actions no-print"><Link className="btn" to={`/ordens/${o.id}`}>Voltar</Link><button className="btn primary" onClick={() => window.print()}>Imprimir ou salvar em PDF</button></div>
-      <header className="split"><div><h1>{shop.name}</h1><p>{[shop.address, shop.phone].filter(Boolean).join(', ')}</p></div>
-        <div className="num"><h1>OS {osNumber(o.id)}</h1><p>{formatDate(o.createdAt)}</p></div></header>
+      <Letterhead>
+        <div className="num"><h1>OS {osNumber(o.id)}</h1><p>{formatDate(o.createdAt)}</p></div></Letterhead>
       <dl>{rows.filter(([, v]) => v).map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
       {(o.checklist || o.checklistOut) && <section className="stack"><h2>{checklistTitle(o)}</h2><ChecklistView value={o.checklist} out={o.checklistOut} /></section>}
       {o.items.length > 0 && <ItemList order={o} chosenOnly={o.quoteStatus === 'approved' || o.status === 'delivered'} />}

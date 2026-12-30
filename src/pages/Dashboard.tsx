@@ -1,4 +1,4 @@
-import { Banknote, BellRing, CalendarClock, CircleAlert, Hourglass, PackageCheck, PackageX, Replace, Truck } from 'lucide-react';
+import { Banknote, BellRing, CalendarCheck, CalendarClock, CircleAlert, Hourglass, PackageCheck, PackageX, Replace, Truck } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 import { type Dashboard as Data, type DashboardOrder, type DashboardPart, FORGOTTEN_DAYS, QUOTE_WAIT_DAYS } from '../../shared/domain.ts';
@@ -15,9 +15,9 @@ export function Dashboard() {
     { key: 'late', title: 'Atrasadas', detail: (o) => `Previsão era ${formatDate(o.since)}, ${ago(o.since)}` },
     { key: 'today', title: 'Para entregar hoje', detail: () => 'Previsão para hoje' },
     { key: 'waiting', title: 'Orçamentos sem resposta', detail: (o) => `Enviado ${ago(o.since)}${isExpired(o) ? `, venceu em ${formatDate(o.quoteUntil!)}` : o.quoteUntil === today() ? ', vence hoje' : ''}`, hint: `Aparecem depois de ${QUOTE_WAIT_DAYS} dias sem resposta ou quando vencem` },
-    { key: 'ready', title: 'Prontas para retirada', detail: (o) => `Pronta ${ago(o.since)}` },
+    { key: 'ready', title: 'Prontas para retirada', detail: (o) => `Pronta ${ago(o.since)}${o.shelf && `, em ${o.shelf}`}` },
   ];
-  const nothing = data && !data.lowParts.length && !data.parts.length && groups.every((g) => !data[g.key].length);
+  const nothing = data && !data.appointments.length && !data.lowParts.length && !data.parts.length && groups.every((g) => !data[g.key].length);
   return (
     <>
       <PageHead title="Painel do dia" subtitle={new Date().toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' }).replace(/^./, (c) => c.toUpperCase())}><Link className="btn" to="/agenda">Agenda</Link><Link className="btn" to="/vendas">Venda de balcão</Link></PageHead>
@@ -36,6 +36,8 @@ export function Dashboard() {
         </div>
         {nothing ? <Empty icon={<PackageCheck />}><p>Nada pendente: sem atrasos, retiradas ou peças para repor.</p><Link className="btn" to="/ordens">Ver todas as ordens</Link></Empty> : (
           <div className="reports">
+            {data.appointments.length > 0 && <section className="card stack"><div className="split"><h2 className="with-icon"><CalendarCheck aria-hidden />Horários marcados</h2><strong className="total">{data.appointments.length}</strong></div>
+              <ul className="team">{data.appointments.map((a) => <li key={a.id}><div><strong>{a.day === today() ? a.time : `${formatDate(a.day).slice(0, 5)}, ${a.time}`}, {a.name}</strong><small>{[a.kind === 'visit' ? `Visita: ${a.address}` : 'Na loja', [a.deviceType, a.model].filter(Boolean).join(' '), a.technicianName && `com ${a.technicianName}`].filter(Boolean).join(', ')}</small>{a.day < today() && <small className="field-error">O horário passou sem resposta.</small>}</div><Link className="btn" to="/agenda">Ver na agenda</Link></li>)}</ul></section>}
             {groups.filter((g) => data[g.key].length > 0).map((g) => (
               <section key={g.key} id={g.key} className="card stack"><div className="split"><h2>{g.title}</h2><strong className={g.key === 'late' ? 'total late' : 'total'}>{count(data[g.key])}</strong></div>
                 {g.hint && <p className="muted">{g.hint}.</p>}

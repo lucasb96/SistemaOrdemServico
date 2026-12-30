@@ -1,7 +1,8 @@
 /** Pedidos do cliente sobre os próprios dados (LGPD): entregar uma cópia ou apagar. Os valores continuam nos relatórios. */
 import type { DatabaseSync } from 'node:sqlite';
 import type { Hono } from 'hono';
-import { type Customer, METHOD_LABEL, type Method, type OrderDetail, orderTotal, phoneKey, STATUS_LABEL, type User } from '../shared/domain.ts';
+import { APPOINTMENT_LABEL, type Customer, METHOD_LABEL, type Method, type OrderDetail, orderTotal, phoneKey, STATUS_LABEL, type User, VERDICT_LABEL } from '../shared/domain.ts';
+import { appointmentsOf } from './appointments.ts';
 import type { Audit } from './audit.ts';
 import { newToken } from './auth.ts';
 import { openInstallments } from './credit.ts';
@@ -20,7 +21,7 @@ export const ERASED = 'Cliente removido';
 export function registerPrivacyRoutes(api: Hono<{ Variables: { user: User } }>, db: DatabaseSync, { audit, orderDetail }: { audit: Audit; orderDetail: (id: number) => OrderDetail }) {
   const { all, get, run } = queries(db);
   const find = (id: number) => {
-    const customer = get<Customer>('SELECT id, name, phone, email, document, notes, created_at createdAt, erased_at erasedAt FROM customers WHERE id = ?', id) ?? fail(404, 'Cliente não encontrado.');
+    const customer = get<Customer>('SELECT id, name, phone, email, document, notes, source, created_at createdAt, erased_at erasedAt FROM customers WHERE id = ?', id) ?? fail(404, 'Cliente não encontrado.');
     return customer.erasedAt ? fail(409, 'Os dados deste cliente já foram apagados.') : customer;
   };
   const ordersOf = (id: number) => all<{ id: number }>('SELECT id FROM orders WHERE customer_id = ? ORDER BY id', id).map((o) => o.id);
@@ -28,15 +29,17 @@ export function registerPrivacyRoutes(api: Hono<{ Variables: { user: User } }>, 
   /** O orçamento rápido não tem cadastro, então a ligação é pelo telefone ou pela ordem que ele gerou. */
   const estimates = (customer: Customer, orders: number[]) => estimatesOf(db, '1 ORDER BY e.id').filter((e) => (customer.phone && phoneKey(e.phone) === phoneKey(customer.phone)) || (e.orderId !== null && orders.includes(e.orderId)));
 
+  const appointments = (customer: Customer, orders: number[]) => appointmentsOf(db, '1 ORDER BY a.id').filter((a) => (customer.phone && phoneKey(a.phone) === phoneKey(customer.phone)) || (a.orderId !== null && orders.includes(a.orderId)));
+
   api.get('/admin/customers/:id/export', (c) => {
     const customer = find(idParam(c));
     const orders = ordersOf(customer.id).map(orderDetail);
     const sales = readSales(db, 's.customer_id = ? ORDER BY s.id', customer.id);
     const used = all<{ id: number; day: string; name: string; serial: string; cents: number }>("SELECT id, day, trim(device_type || ' ' || brand || ' ' || model) name, serial, buy_cents cents FROM used_devices WHERE seller_id = ? AND canceled_at IS NULL ORDER BY id", customer.id);
     const files: [string, string | Uint8Array][] = [['dados.xlsx', workbook([
-      { name: 'Cadastro', header: ['Campo', 'Valor'], widths: [22, 60], rows: [['Nome', customer.name], ['Telefone', customer.phone], ['E-mail', customer.email], ['CPF ou CNPJ', customer.document], ['Observações', customer.notes], ['Cadastrado em', date(customer.createdAt)]] },
-      { name: 'Ordens', header: ['Ordem', 'Recebida', 'Entregue', 'Situação', 'Aparelho', 'Série ou IMEI', 'Acessórios', 'Estado', 'Defeito relatado', 'Diagnóstico', 'Itens', 'Total'], widths: [9, 12, 12, 22, 28, 22, 24, 24, 36, 36, 40, 14],
-        rows: orders.map((o) => [number(o.id), date(o.createdAt), date(o.deliveredAt), STATUS_LABEL[o.status], [o.deviceType, o.brand, o.model].filter(Boolean).join(' '), o.serial, o.accessories, o.condition, o.reportedIssue, o.diagnosis,
+      { name: 'Cadastro', header: ['Campo', 'Valor'], widths: [22, 60], rows: [['Nome', customer.name], ['Telefone', customer.phone], ['E-mail', customer.email], ['CPF ou CNPJ', customer.document], ['Observações', customer.notes], ['Como conheceu a loja', customer.source], ['Cadastrado em', date(customer.createdAt)]] },
+      { name: 'Ordens', header: ['Ordem', 'Recebida', 'Entregue', 'Situação', 'Aparelho', 'Série ou IMEI', 'Acessórios', 'Estado', 'Defeito relatado', 'Diagnóstico', 'Laudo técnico', 'Itens', 'Total'], widths: [9, 12, 12, 22, 28, 22, 24, 24, 36, 36, 40, 40, 14],
+        rows: orders.map((o) => [number(o.id), date(o.createdAt), date(o.deliveredAt), STATUS_LABEL[o.status], [o.deviceType, o.brand, o.model].filter(Boolean).join(' '), o.serial, o.accessories, o.condition, o.reportedIssue, o.diagnosis, o.report && [o.report.text, o.report.verdict && VERDICT_LABEL[o.report.verdict]].filter(Boolean).join(' '),
           o.items.filter((i) => i.chosen).map((i) => `${i.quantity} × ${i.description}`).join('; '), { money: orderTotal(o) }]) },
       { name: 'Histórico', header: ['Ordem', 'Data', 'Registro'], widths: [9, 12, 90], rows: orders.flatMap((o) => [...o.events].reverse().map((e): Cell[] => [number(o.id), date(e.createdAt), e.message])) },
       { name: 'Pagamentos', header: ['Origem', 'Data', 'Forma', 'Valor'], widths: [18, 12, 14, 14], rows: [
@@ -49,6 +52,8 @@ export function registerPrivacyRoutes(api: Hono<{ Variables: { user: User } }>, 
       { name: 'Aparelhos vendidos à loja', header: ['Número', 'Data', 'Aparelho', 'Série', 'Valor'], widths: [9, 12, 36, 22, 14], rows: used.map((d) => [number(d.id), date(d.day), d.name, d.serial, { money: d.cents }]) },
       { name: 'Orçamentos rápidos', header: ['Data', 'Nome', 'Telefone', 'Aparelho', 'Problema', 'Serviço', 'Valor'], widths: [12, 28, 18, 28, 36, 36, 14],
         rows: estimates(customer, orders.map((o) => o.id)).map((e) => [date(e.createdAt), e.name, e.phone, [e.deviceType, e.brand, e.model].filter(Boolean).join(' '), e.issue, e.service, { money: e.priceCents }]) },
+      { name: 'Horários marcados', header: ['Dia', 'Hora', 'Tipo', 'Nome', 'Telefone', 'Endereço', 'Aparelho', 'Observações'], widths: [12, 8, 12, 28, 18, 36, 28, 36],
+        rows: appointments(customer, orders.map((o) => o.id)).map((a) => [date(a.day), a.time, APPOINTMENT_LABEL[a.kind], a.name, a.phone, a.address, [a.deviceType, a.model].filter(Boolean).join(' '), a.notes]) },
       { name: 'Aparelhos reserva', header: ['Ordem', 'Aparelho', 'Emprestado', 'Devolvido', 'Estado', 'Acessórios', 'Assinado por'], widths: [9, 28, 12, 12, 36, 24, 28],
         rows: orders.flatMap((o) => o.loans.map((l): Cell[] => [number(o.id), l.loanerName, date(l.day), date(l.returnedDay), l.condition, l.accessories, l.signedName])) },
     ])]];
@@ -73,10 +78,11 @@ export function registerPrivacyRoutes(api: Hono<{ Variables: { user: User } }>, 
       if (get('SELECT 1 FROM used_devices WHERE seller_id = ? AND canceled_at IS NULL', id)) fail(409, 'Este cliente vendeu um aparelho usado para a loja. O cadastro comprova a origem do aparelho e precisa ser guardado.');
       run("UPDATE customers SET name = ?, phone = '', email = '', document = '', notes = '', billing_days = NULL, erased_at = ? WHERE id = ?", ERASED, now(), id);
       for (const e of estimates(customer, orders)) run('DELETE FROM estimates WHERE id = ?', e.id);
+      for (const a of appointments(customer, orders)) run('DELETE FROM appointments WHERE id = ?', a.id);
       // Entre os registros, só as mudanças de situação não têm texto livre nem nomes.
       const kept = Object.values(STATUS_LABEL).map((label) => `'${label}'`).join(', ');
       for (const order of orders) {
-        run("UPDATE orders SET token = ?, serial = '', accessories = '', condition = '', reported_issue = 'Apagado a pedido do cliente', diagnosis = '', unlock = '' WHERE id = ?", newToken(16), order);
+        run("UPDATE orders SET token = ?, serial = '', accessories = '', condition = '', reported_issue = 'Apagado a pedido do cliente', diagnosis = '', unlock = '', shelf = '', report_text = '', report_verdict = '', report_day = NULL WHERE id = ?", newToken(16), order);
         run('DELETE FROM photos WHERE order_id = ?', order);
         run('DELETE FROM signatures WHERE order_id = ?', order);
         run("UPDATE loans SET signed_name = '', png = NULL, condition = '', accessories = '', returned_note = '' WHERE order_id = ?", order);

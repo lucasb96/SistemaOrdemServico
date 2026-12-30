@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { fillMessage, type MessageKind } from '../shared/messages.ts';
-import { type CompanyInvoice, dueCents, type Estimate, methodText, money, type OpenInstallment, orderTotal, parseMoney, type OrderDetail, type Payment, type PhotoStage, type QuoteStatus, type Sale, type Shop, shopPix, signedCents, type Status } from '../shared/domain.ts';
+import { type Appointment, type CompanyInvoice, dueCents, type Estimate, methodText, money, type OpenInstallment, orderTotal, parseMoney, type OrderDetail, type Payment, type PhotoStage, type QuoteStatus, type Sale, type Shop, shopPix, signedCents, type Status } from '../shared/domain.ts';
 
 export class ApiError extends Error {
   status: number;
@@ -189,6 +189,7 @@ export function installmentMessage(shop: Shop, i: OpenInstallment) {
 /** Preço passado sem ordem: `price` envia o valor, `estimate` lembra quem não voltou. */
 export const estimateMessage = (shop: Shop, e: Estimate, kind: 'price' | 'estimate') => fillMessage(shop.messages[kind], { cliente: e.name.split(/\s+/)[0]!, loja: shop.name, aparelho: deviceName(e), servico: e.service, valor: money(e.priceCents) })
   + (e.until && e.until >= today() ? ` O valor vale até ${formatDate(e.until)}.` : '');
+export const appointmentMessage = (shop: Shop, a: Appointment) => fillMessage(shop.messages.appointment, { cliente: a.name.split(/\s+/)[0]!, loja: shop.name, dia: `${new Date(`${a.day}T12:00:00`).toLocaleDateString('pt-BR', { weekday: 'long' })}, ${formatDate(a.day).slice(0, 5)}`, hora: a.time, local: a.kind === 'visit' ? `visita no endereço ${a.address}` : 'aqui na loja' });
 export const invoicePix = (shop: Shop, f: CompanyInvoice) => shopPix(shop, `F${f.id}`, f.openCents);
 export function invoiceMessage(shop: Shop, f: CompanyInvoice) {
   const text = fillMessage(shop.messages.invoice, { cliente: f.customerName, loja: shop.name, fatura: osNumber(f.id), ordens: f.count === 1 ? '1 ordem' : `${f.count} ordens`, valor: money(f.openCents), vencimento: formatDate(f.due) });

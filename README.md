@@ -16,6 +16,7 @@ Ordem de serviço para assistências técnicas de celular, informática e eletr�
 - Fila de avisos, com quem precisa de uma mensagem hoje
 - Painel do dia: atrasos, orçamentos sem resposta, aparelhos para retirar, valores a receber e peças em falta
 - Ordens com número, situação, previsão de entrega e aviso de atraso
+- Quadro das ordens por etapa, com arrastar e soltar
 - Orçamento com peças e serviços, travado depois de liberado para o cliente
 - Opções no orçamento: o cliente escolhe entre alternativas, como peça original ou compatível, e tira o que não quiser
 - Link de acompanhamento, com aprovação ou recusa do orçamento
@@ -39,7 +40,8 @@ Ordem de serviço para assistências técnicas de celular, informática e eletr�
 - Recibo de vendas e pagamentos em bobina de 80 ou 58 mm, folha A4 ou WhatsApp
 - Troca e devolução, com crédito para outro produto ou dinheiro de volta
 - Compra e revenda de aparelhos usados, com declaração do vendedor, gastos e lucro de cada um
-- Agenda da bancada por técnico e dia
+- Agenda da bancada por técnico e dia, com horários marcados na loja e visitas ao cliente
+- Lugar em que cada aparelho está guardado, com busca
 - Validade do orçamento, com aviso e renovação
 - Lista de compras por fornecedor, com o pedido pronto para o WhatsApp
 - Entrada de estoque pelo XML da nota do fornecedor, com custo real e parcelas
@@ -52,19 +54,24 @@ Ordem de serviço para assistências técnicas de celular, informática e eletr�
 - Estoque de peças, com baixa quando o conserto começa e aviso de reposição
 - Peças separadas para as ordens aprovadas, sem risco de sair em outra venda
 - Peças com defeito a acertar com o fornecedor, com troca ou crédito
+- Peças compatíveis por modelo, que aparecem primeiro na ordem do aparelho
+- Reajuste de vários preços de uma vez, pelo preço ou pelo custo
 - Etiquetas de produto com código de barras, em rolo ou folha A4
 - Importação de clientes e peças de uma planilha, que pode ser desfeita
-- Garantia calculada na entrega, com nova ordem ligada à original
+- Garantia calculada na entrega, com nova ordem ligada à original e consulta das que valem e das que vão vencer
 - Relatórios de recebimentos, entregas, custo de peças e comissão por técnico
 - Tempo de conserto por etapa e prazo para prometer por tipo de aparelho
 - Custo dos retornos em garantia por técnico, peça e fornecedor
 - Pagamento de comissões por período, com demonstrativo para assinar
+- Origem dos clientes, com o valor que cada divulgação trouxe
 - Serviços, peças e marcas que dão mais lucro, e peças paradas no estoque
 - Planilha do Excel com caixa, vendas, entregas e fechamentos do período
 - Backup automático diário, segunda cópia em outra pasta, com senha, e restauração pela tela
 - Senha do aparelho, visível só para a equipe e apagada na entrega
 - Assinatura do cliente na tela, na entrada e na retirada
-- Verificação na entrada e na saída, lado a lado: tela, câmera, som, botões e carregamento
+- Verificação na entrada e na saída, lado a lado, com a lista de testes de cada tipo de aparelho
+- Laudo técnico e termo de garantia, com a logo da loja
+- Textos prontos para defeito, estado, diagnóstico e laudo
 - Etiqueta com QR Code, que abre a ordem na câmera do celular
 - Impressão da ordem, com condições e assinaturas
 - Fotos do aparelho na entrada e na saída, visíveis ao cliente no link

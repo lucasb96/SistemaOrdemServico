@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router';
-import { hasOptions, orderTotal, pickItem, type PublicOrder, STAGE_LABEL, STATUS_LABEL, type Status } from '../../shared/domain.ts';
+import { hasOptions, logoUrl, orderTotal, pickItem, type PublicOrder, STAGE_LABEL, STATUS_LABEL, type Status } from '../../shared/domain.ts';
 import { api, feeText, formatDate, formatDateTime, formValues, money, osNumber, today, useAction, useGet, whatsappUrl } from '../lib.ts';
 import { applyTheme } from '../theme.ts';
 import { Alert, Field, Loading, Steps, Tag } from '../ui.tsx';
@@ -32,7 +32,7 @@ export function Track() {
   const total = orderTotal({ ...o, items });
   return (
     <div className="track">
-      <header><strong>{o.shop.name}</strong><Tag id={o.id} /></header>
+      <header><span className="track-shop">{o.shop.logo && <img src={logoUrl(o.shop)} alt="" />}<strong>{o.shop.name}</strong></span><Tag id={o.id} /></header>
       <main className="stack">
         <div><p className="muted">Olá, {o.firstName}</p><h1>{HEADLINE[o.status]}</h1>
           <p>{o.device}{o.dueDate && !['delivered', 'canceled', 'ready'].includes(o.status) && `, previsão para ${formatDate(o.dueDate)}`}</p></div>

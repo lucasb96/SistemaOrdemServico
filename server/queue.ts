@@ -3,6 +3,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { Hono } from 'hono';
 import { FORGOTTEN_DAYS, loanLate, type OrderSummary, type QueueItem, type User } from '../shared/domain.ts';
 import type { MessageKind } from '../shared/messages.ts';
+import { appointmentsOf } from './appointments.ts';
 import { invoicesOf } from './companies.ts';
 import { openInstallments } from './credit.ts';
 import { estimatesOf } from './estimates.ts';
@@ -15,7 +16,7 @@ const REPEAT: Partial<Record<MessageKind, number>> = { quote: 2, expired: 7, rea
 /** Quem pediu preço e não voltou recebe um lembrete só, enquanto o assunto ainda está fresco. */
 const ESTIMATE_FROM = 2;
 const ESTIMATE_UNTIL = 30;
-const NONE = { order: null, installment: null, estimate: null, invoice: null };
+const NONE = { order: null, installment: null, estimate: null, invoice: null, appointment: null };
 /** O pós-venda espera o cliente usar o aparelho, e não cobra opinião de entregas antigas. */
 const REVIEW_FROM = 3;
 const REVIEW_UNTIL = 15;
@@ -40,6 +41,8 @@ export function messageQueue(db: DatabaseSync, summary: string): QueueItem[] {
   // Empresa com fatura não é cobrada ordem por ordem.
   const debts = balances.filter((o) => o.balanceCents > 0 && !o.billed);
   return [
+    ...appointmentsOf(db, "a.status = 'open' AND a.notified_at IS NULL AND a.day BETWEEN ? AND ? ORDER BY a.day, a.time, a.id", today, addDays(today, 1))
+      .map((a): QueueItem => ({ ...NONE, kind: 'appointment', appointment: a, since: a.day, lastNotice: null, cents: 0 })),
     ...orders('ready', ready, `o.status = 'ready' AND ${ready} >= ?`, forgotten),
     ...orders('quote', sent, "o.status = 'awaiting_approval' AND (o.quote_until IS NULL OR o.quote_until >= ?)", today),
     ...orders('expired', sent, "o.status = 'awaiting_approval' AND o.quote_until < ?", today),

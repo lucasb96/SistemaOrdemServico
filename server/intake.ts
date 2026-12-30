@@ -11,9 +11,9 @@ export const unlockSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('pattern'), value: z.string().regex(/^[1-9]{4,9}$/, 'O desenho precisa de pelo menos 4 pontos.').refine((v) => new Set(v).size === v.length, 'O desenho não pode repetir pontos.') }),
 ]).nullable();
 export const signatureSchema = z.object({ name: required(120), image: z.string().max(200_000, 'A assinatura ficou grande demais.').regex(/^data:image\/png;base64,[A-Za-z0-9+/]+=*$/, 'Assinatura inválida.') });
-export function readPng(image: string) {
+export function readPng(image: string, error = 'Assinatura inválida.') {
   const png = Buffer.from(image.slice(image.indexOf(',') + 1), 'base64');
-  return png.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) ? png : fail(400, 'Assinatura inválida.');
+  return png.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) ? png : fail(400, error);
 }
 export const parseUnlock = (stored: unknown) => (stored ? JSON.parse(String(stored)) as Unlock : null);
 

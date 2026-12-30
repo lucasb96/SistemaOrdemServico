@@ -2,9 +2,13 @@
 import { rmSync } from 'node:fs';
 import { createApp } from './app.ts';
 import { openDb } from './db.ts';
+import { addDays, localDay } from './http.ts';
+import { CHECK_IDEAS, checkKey, checksFor, type ChecklistSetup, DEFAULT_CHECKLISTS } from '../shared/domain.ts';
 
 for (const suffix of ['', '-wal', '-shm']) rmSync(`data/demo.db${suffix}`, { force: true });
 const db = openDb('data/demo.db');
+// Se o computador desligar no meio, é só recriar.
+db.exec('PRAGMA synchronous = OFF');
 const app = createApp(db);
 let cookie = '';
 
@@ -14,7 +18,7 @@ async function call<T = unknown>(method: string, path: string, body: unknown): P
   cookie = res.headers.get('set-cookie')?.split(';')[0] ?? cookie;
   return (await res.json()) as T;
 }
-const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+const day = (offset: number) => addDays(localDay(), offset);
 
 await call('POST', '/setup', { shopName: 'Oficina do Celular', name: 'Marina Prado', email: 'demo@bancada.app', password: 'demo1234' });
 await call('PUT', '/admin/shop', {
@@ -25,9 +29,12 @@ await call('PUT', '/admin/shop', {
 
 for (const [name, email] of [['Téo Ramos', 'teo@bancada.app'], ['Lia Moura', 'lia@bancada.app']]) await call('POST', '/admin/users', { name, email, password: 'demo1234', role: 'technician', commissionBps: 1000 });
 await call('POST', '/admin/users', { name: 'Nina Rocha', email: 'nina@bancada.app', password: 'demo1234', role: 'attendant' });
+const checklists: ChecklistSetup[] = [...DEFAULT_CHECKLISTS, ...['Notebook', 'Console'].map((device) => ({ device, checks: CHECK_IDEAS[device]!.map(checkKey) }))];
+await call('PUT', '/admin/lists', { checklists });
+const FITS: Record<string, string> = { 'Tela compatível': 'iPhone 12, iPhone 13', 'Película de vidro': 'iPhone 12, iPhone 13, iPhone 13 Pro, Galaxy S23, Galaxy A54', 'Capinha transparente': 'iPhone 13, Galaxy S23', 'Conector de carga': 'Redmi Note 12, Moto G52, iPad 9' };
 const parts: Record<string, number> = {};
 for (const [index, [name, quantity, minQuantity, costCents, priceCents]] of ([['Bateria', 6, 2, 9500, 18000], ['Tela compatível', 1, 2, 27000, 48000], ['Conector de carga', 9, 3, 3500, 12000], ['Capinha transparente', 14, 4, 800, 3500], ['Película de vidro', 0, 5, 400, 3000]] as const).entries())
-  parts[name] = (await call<{ id: number }>('POST', '/parts', { name, sku: `789000000010${index}`, quantity, minQuantity, costCents, priceCents, supplier: name === 'Capinha transparente' || name === 'Película de vidro' ? 'Acessórios & Cia' : 'Distribuidora Central' })).id;
+  parts[name] = (await call<{ id: number }>('POST', '/parts', { name, sku: `789000000010${index}`, quantity, minQuantity, costCents, priceCents, fits: FITS[name] ?? '', supplier: name === 'Capinha transparente' || name === 'Película de vidro' ? 'Acessórios & Cia' : 'Distribuidora Central' })).id;
 await call('PUT', '/suppliers', { name: 'Distribuidora Central', phone: '(11) 5555-0190' });
 
 type Seed = [string, string, string, string, string, string, number, string | null, [('service' | 'part'), string, number][], string[]];
@@ -43,12 +50,15 @@ const seeds: Seed[] = [
 ];
 for (const [index, [name, phone, deviceType, brand, model, reportedIssue, due, diagnosis, items, steps]] of seeds.entries()) {
   const device = { deviceType, brand, model, reportedIssue, dueDate: day(due), condition: 'Marcas de uso', accessories: 'Carregador' };
-  const { id } = await call<{ id: number }>('POST', '/orders', { ...device, customer: { name, phone }, technicianId: 2 + (index % 2),
-    checklist: { screen: reportedIssue.startsWith('Tela') ? 'fail' : 'ok', camera: 'ok', sound: reportedIssue.startsWith('Sem som') ? 'fail' : 'ok', buttons: 'ok', charging: 'untested' } });
+  const checks = checksFor(checklists, deviceType);
+  const fault = { Tela: 'screen', 'Sem som': 'sound', 'Não liga': 'Liga', Desliga: 'Ruído ou superaquecimento', Teclas: 'Teclado' } as Record<string, string>;
+  const failed = Object.entries(fault).find(([start]) => reportedIssue.startsWith(start))?.[1];
+  const { id } = await call<{ id: number }>('POST', '/orders', { ...device, shelf: `Prateleira ${'ABC'[index % 3]}${1 + (index % 4)}`, customer: { name, phone, source: ['Indicação', 'Instagram', 'Google', 'Indicação', 'Passou na frente', 'Instagram', '', 'Indicação'][index] }, technicianId: 2 + (index % 2),
+    checklist: Object.fromEntries(checks.map((k, i) => [k, k === failed ? 'fail' : i === checks.length - 1 ? 'untested' : 'ok'])) });
   if (diagnosis) await call('PUT', `/orders/${id}`, { ...device, diagnosis });
   if (items.length) await call('PUT', `/orders/${id}/items`, { items: items.map(([kind, description, unitCents]) => ({ kind, description, unitCents, quantity: 1, partId: parts[description] ?? null })) });
   for (const step of steps) {
-    if (step === 'delivered') await call('PUT', `/orders/${id}/checklist/out`, { screen: 'ok', camera: 'ok', sound: 'ok', buttons: 'ok', charging: 'ok' });
+    if (step === 'delivered') await call('PUT', `/orders/${id}/checklist/out`, Object.fromEntries(checks.map((k) => [k, 'ok'])));
     await (step === 'send' || step === 'approve' ? call('POST', `/orders/${id}/quote`, { action: step }) : call('POST', `/orders/${id}/status`, { status: step, ...(step === 'waiting_part' ? { part: { description: 'Teclado IdeaPad 3', supplier: 'Distribuidora Central', eta: day(2) } } : {}) }));
   }
 }
@@ -71,14 +81,14 @@ for (const [kind, description, amountCents, due, monthly] of [['bills', 'Aluguel
 await call('PUT', `/parts/${parts['Bateria']}`, { name: 'Bateria', sku: '7890000000100', minQuantity: 2, costCents: 9500, priceCents: 18900, supplier: 'Distribuidora Central' });
 db.prepare('UPDATE orders SET quote_sent_at = ?, quote_until = ? WHERE id = 6').run(new Date(Date.now() - 8 * 86_400_000).toISOString(), day(-1));
 // Vendas com cliente, uma troca, e aparelhos usados: um à venda e um já vendido.
-await call('POST', '/sales', { payments: [{ method: 'debit', amountCents: 3500 }], items: [{ description: 'Capinha transparente', quantity: 1, unitCents: 3500, partId: parts['Capinha transparente'] }], customer: { name: 'Otávio Reis', phone: '(11) 95555-0199' } });
+await call('POST', '/sales', { payments: [{ method: 'debit', amountCents: 3500 }], items: [{ description: 'Capinha transparente', quantity: 1, unitCents: 3500, partId: parts['Capinha transparente'] }], customer: { name: 'Otávio Reis', phone: '(11) 95555-0199', source: 'Passou na frente' } });
 const { items: [bought] } = await call<{ items: { id: number }[] }>('GET', '/sales/2', undefined);
 await call('POST', '/sales', { payments: [{ method: 'cash', amountCents: 4500 }], items: [{ description: 'Carregador USB-C', quantity: 1, unitCents: 8000 }], exchange: { saleId: 2, items: [{ itemId: bought!.id, quantity: 1, restock: true }], reason: 'Modelo errado' } });
 const usado = { deviceType: 'Celular', accessories: 'Carregador', document: '529.982.247-25', method: 'pix' };
 await call('POST', '/used', { ...usado, brand: 'Apple', model: 'iPhone 11 64 GB', serial: '356789010000123', condition: 'Bateria em 79%, riscos leves na tela', buyCents: 85_000, priceCents: 149_000, customer: { name: 'Sérgio Lima', phone: '(11) 95555-0201' } });
 await call('POST', '/used/1/costs', { kind: 'part', partId: parts['Bateria'], quantity: 1 });
 await call('POST', '/used', { ...usado, brand: 'Samsung', model: 'Galaxy A54', serial: '356789010000456', condition: 'Ótimo estado', buyCents: 60_000, priceCents: 95_000, customer: { name: 'Paula Nunes', phone: '(11) 95555-0202' } });
-await call('POST', '/sales', { payments: [{ method: 'pix', amountCents: 92_000 }], items: [{ description: 'Celular Samsung Galaxy A54, usado, série 356789010000456', quantity: 1, unitCents: 92_000, deviceId: 2 }], customer: { name: 'Igor Matos', phone: '(11) 95555-0203' } });
+await call('POST', '/sales', { payments: [{ method: 'pix', amountCents: 92_000 }], items: [{ description: 'Celular Samsung Galaxy A54, usado, série 356789010000456', quantity: 1, unitCents: 92_000, deviceId: 2 }], customer: { name: 'Igor Matos', phone: '(11) 95555-0203', source: 'Instagram' } });
 const { id: parada } = await call<{ id: number }>('POST', '/parts', { name: 'Tela Moto G7', sku: '7890000000105', quantity: 3, minQuantity: 0, costCents: 14_000, priceCents: 29_000, supplier: 'Distribuidora Central' });
 db.prepare('UPDATE stock_movements SET created_at = ? WHERE part_id = ?').run(new Date(Date.now() - 130 * 86_400_000).toISOString(), parada);
 // Orçamento com opções, venda a prazo com uma parcela vencida, peça separada, comissão paga e metas com o mês anterior.
@@ -93,7 +103,7 @@ await call('POST', `/orders/${choice}/quote`, { action: 'send' });
 const { id: held } = await call<{ id: number }>('POST', '/orders', { ...option, model: 'iPhone XR', reportedIssue: 'Bateria inchada', customer: { name: 'Davi Moreira', phone: '(11) 95555-0222' }, technicianId: 2 });
 await call('PUT', `/orders/${held}/items`, { items: [{ kind: 'part', description: 'Bateria', quantity: 1, unitCents: 18900, partId: parts['Bateria'] }, { kind: 'service', description: 'Troca de bateria', quantity: 1, unitCents: 8000 }] });
 for (const action of ['send', 'approve']) await call('POST', `/orders/${held}/quote`, { action });
-await call('POST', '/sales', { payments: [{ method: 'pix', amountCents: 20_000 }], installments: [{ due: local, amountCents: 20_000 }, { due: day(30), amountCents: 20_000 }], items: [{ description: 'Caixa de som Bluetooth', quantity: 1, unitCents: 60_000 }], customer: { name: 'Vera Campos', phone: '(11) 95555-0233' } });
+await call('POST', '/sales', { payments: [{ method: 'pix', amountCents: 20_000 }], installments: [{ due: local, amountCents: 20_000 }, { due: day(30), amountCents: 20_000 }], items: [{ description: 'Caixa de som Bluetooth', quantity: 1, unitCents: 60_000 }], customer: { name: 'Vera Campos', phone: '(11) 95555-0233', source: 'Google' } });
 db.prepare('UPDATE sale_installments SET due = ? WHERE sale_id = 5 AND number = 1').run(day(-4));
 const instant = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString();
 db.prepare('UPDATE orders SET created_at = ?, delivered_at = ? WHERE id = 4').run(instant(-6), instant(-4));
@@ -127,7 +137,7 @@ const spread = (id: number, from: number, to: number) => {
 spread(4, -6, -4);
 const fleet: number[] = [];
 for (const [index, [deviceType, brand, model, reportedIssue, description, unitCents]] of ([['Notebook', 'Dell', 'Latitude 5420', 'Não liga', 'Reparo na placa', 42_000], ['Notebook', 'Lenovo', 'ThinkPad E14', 'Tela piscando', 'Troca do cabo da tela', 26_000], ['Impressora', 'HP', 'LaserJet 107w', 'Mancha o papel', 'Limpeza e troca do rolo', 19_000]] as const).entries()) {
-  const { id } = await call<{ id: number }>('POST', '/orders', { deviceType, brand, model, reportedIssue, technicianId: 2, ...(index ? { customerId: (await call<{ customer: { id: number } }>('GET', `/orders/${fleet[0]}`, undefined)).customer.id } : { customer: { name: 'Contábil Horizonte', phone: '(11) 5555-0288' } }) });
+  const { id } = await call<{ id: number }>('POST', '/orders', { deviceType, brand, model, reportedIssue, technicianId: 2, ...(index ? { customerId: (await call<{ customer: { id: number } }>('GET', `/orders/${fleet[0]}`, undefined)).customer.id } : { customer: { name: 'Contábil Horizonte', phone: '(11) 5555-0288', source: 'Indicação' } }) });
   fleet.push(id);
   if (!index) await call('PUT', `/customers/${(await call<{ customer: { id: number } }>('GET', `/orders/${id}`, undefined)).customer.id}/billing`, { days: 15 });
   await call('PUT', `/orders/${id}/items`, { items: [{ kind: 'service', description, quantity: 1, unitCents }] });
@@ -138,5 +148,9 @@ for (const [index, [deviceType, brand, model, reportedIssue, description, unitCe
 const { customer: company } = await call<{ customer: { id: number } }>('GET', `/orders/${fleet[0]}`, undefined);
 await call('POST', `/companies/${company.id}/invoices`, { until: day(-3), due: day(9), totalCents: 68_000 });
 await call('POST', `/admin/cash/${local}/movements`, { kind: 'in', reason: 'Troco para o dia', amountCents: 20_000 });
+// Laudo e horários marcados.
+await call('PUT', '/orders/1/report', { verdict: 'repairable', text: 'A fonte interna está em curto e não entrega tensão à placa. Os componentes da entrada de energia têm marcas de sobrecarga, compatíveis com a queda de energia relatada.\n\nNão há sinais de líquido, impacto ou abertura anterior do aparelho.' });
+for (const [kind, name, phone, address, deviceType, model, notes, offset, time, technicianId] of [['shop', 'Aline Couto', '(11) 95555-0277', '', 'Celular', 'Galaxy S23', 'Trocar a película', 0, '15:30', null], ['visit', 'Escola Girassol', '(11) 5555-0299', 'Rua das Palmeiras, 45', 'Impressora', 'LaserJet 107w', 'Não puxa o papel', 1, '09:00', 2], ['shop', 'Bruno Sales', '(11) 95555-0288', '', 'Notebook', 'Aspire 5', 'Aumentar a memória', 2, '11:00', 3]] as const)
+  await call('POST', '/appointments', { kind, name, phone, address, deviceType, model, notes, day: day(offset), time, technicianId });
 db.close();
 console.log('Demonstração pronta. Entre com demo@bancada.app e senha demo1234');

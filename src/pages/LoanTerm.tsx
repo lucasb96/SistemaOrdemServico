@@ -1,8 +1,7 @@
 import { Link, useParams } from 'react-router';
 import type { Loan, OrderDetail } from '../../shared/domain.ts';
-import { useSession } from '../App.tsx';
 import { api, deviceName, formatDate, formatDateTime, formValues, osNumber, useAction, useGet } from '../lib.ts';
-import { Alert, Field, Loading } from '../ui.tsx';
+import { Alert, Field, Letterhead, Loading } from '../ui.tsx';
 import { useSignature } from './Sign.tsx';
 
 /** Termo do aparelho reserva: assina na tela ou imprime para assinar no papel. */
@@ -13,7 +12,6 @@ export function LoanTerm() {
   return <Term loan={l} onSigned={reload} />;
 }
 function Term({ loan: l, onSigned }: { loan: Loan; onSigned: () => Promise<void> }) {
-  const { shop } = useSession();
   const { data: o, error: failed, reload } = useGet<OrderDetail>(`/orders/${l.orderId}`);
   const { busy, error, run } = useAction();
   const signature = useSignature();
@@ -23,7 +21,7 @@ function Term({ loan: l, onSigned }: { loan: Loan; onSigned: () => Promise<void>
   return (
     <div className="sheet sign">
       <div className="actions no-print"><Link className="btn" to={`/ordens/${l.orderId}`}>Voltar</Link><button className="btn" onClick={() => window.print()}>Imprimir ou salvar em PDF</button></div>
-      <header className="split"><div><h1>{shop.name}</h1><p>{[shop.address, shop.phone].filter(Boolean).join(', ')}</p></div><h1>Termo de empréstimo</h1></header>
+      <Letterhead><h1>Termo de empréstimo</h1></Letterhead>
       <dl>{rows.filter(([, v]) => v).map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
       <p>Recebi da loja o aparelho descrito acima, por empréstimo e sem custo, para usar enquanto o meu está em conserto. Vou devolvê-lo na data combinada ou na retirada do meu aparelho, com os acessórios e no mesmo estado, salvo o desgaste normal do uso. Se houver perda, roubo ou dano, combinarei com a loja o conserto ou o valor do aparelho. Antes de devolver, vou retirar minhas contas e meus dados.</p>
       {l.signedAt ? <div className="signatures signed"><div><img src={`/api/loans/${l.id}/signature`} alt={`Assinatura de ${l.signedName}`} /><span>{l.signedName}, {formatDateTime(l.signedAt)}</span></div><div><span>Responsável pela loja</span></div></div> : <>

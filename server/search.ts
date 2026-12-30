@@ -39,7 +39,7 @@ export function search(db: DatabaseSync, term: string): SearchHit[] {
       (SELECT SUM(quantity * unit_cents - discount_cents) FROM sale_items WHERE sale_id = s.id) total, s.voided_at IS NOT NULL voided FROM sales s LEFT JOIN customers c ON c.id = s.customer_id
       WHERE s.id = :id OR ${has('c.name')} OR ${phone} OR EXISTS (SELECT 1 FROM sale_items WHERE sale_id = s.id AND (${has('description')})) ORDER BY s.id = :id DESC, s.id DESC LIMIT ${EACH}`)
       .map((s): SearchHit => ({ kind: 'sale', id: s.id, title: `Venda ${number(s.id)}, ${money(s.total)}`, detail: [s.customer, s.items, s.voided && 'cancelada'].filter(Boolean).join(', ') })),
-    ...find<{ id: number; name: string; sku: string; quantity: number; price: number }>(`SELECT id, name, sku, quantity, price_cents price FROM parts WHERE active = 1 AND (${has('name', 'sku')}) ORDER BY name COLLATE NOCASE LIMIT ${EACH}`)
+    ...find<{ id: number; name: string; sku: string; quantity: number; price: number }>(`SELECT id, name, sku, quantity, price_cents price FROM parts WHERE active = 1 AND (${has('name', 'sku', 'fits')}) ORDER BY name COLLATE NOCASE LIMIT ${EACH}`)
       .map((p): SearchHit => ({ kind: 'part', id: p.id, title: p.name, detail: [`${p.quantity} em estoque`, money(p.price), p.sku].filter(Boolean).join(', ') })),
     ...find<{ id: number; name: string; serial: string; sold: number }>(`SELECT id, trim(brand || ' ' || model) name, serial, sale_id IS NOT NULL sold FROM used_devices
       WHERE canceled_at IS NULL AND (${has("brand || ' ' || model")} OR (:longSerial AND ${serialOf('serial')} LIKE :serial)) ORDER BY sale_id IS NOT NULL, id DESC LIMIT ${EACH}`)

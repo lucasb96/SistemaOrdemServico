@@ -1,11 +1,11 @@
 /** Textos do WhatsApp. O link de acompanhamento e o de avaliação são acrescentados no fim, quando existem. */
-export const MESSAGE_KINDS = ['quote', 'expired', 'part', 'ready', 'forgotten', 'update', 'debt', 'installment', 'invoice', 'loan', 'price', 'estimate', 'review'] as const;
+export const MESSAGE_KINDS = ['quote', 'expired', 'part', 'ready', 'forgotten', 'update', 'debt', 'installment', 'invoice', 'loan', 'price', 'estimate', 'appointment', 'review'] as const;
 export type MessageKind = (typeof MESSAGE_KINDS)[number];
 export type Messages = Record<MessageKind, string>;
 
 export const MESSAGE_LABEL: Record<MessageKind, string> = {
   quote: 'Orçamento aguardando resposta', expired: 'Orçamento vencido', part: 'Aguardando peça', ready: 'Pronto para retirada',
-  forgotten: 'Aparelho esquecido na loja', update: 'Outras novidades da ordem', debt: 'Cobrança de valor em aberto', installment: 'Parcela de venda a prazo', invoice: 'Fatura de empresa', loan: 'Devolução do aparelho reserva', price: 'Orçamento rápido, envio do preço', estimate: 'Orçamento rápido sem retorno', review: 'Pós-venda',
+  forgotten: 'Aparelho esquecido na loja', update: 'Outras novidades da ordem', debt: 'Cobrança de valor em aberto', installment: 'Parcela de venda a prazo', invoice: 'Fatura de empresa', loan: 'Devolução do aparelho reserva', price: 'Orçamento rápido, envio do preço', estimate: 'Orçamento rápido sem retorno', appointment: 'Lembrete de horário marcado', review: 'Pós-venda',
 };
 const opening = 'Olá, {cliente}! Aqui é da {loja}, sobre a ordem {ordem} ({aparelho}).';
 export const DEFAULT_MESSAGES: Messages = {
@@ -21,6 +21,7 @@ export const DEFAULT_MESSAGES: Messages = {
   loan: `${opening} O aparelho reserva {reserva} ainda está com você. Quando pode devolver?`,
   price: 'Olá, {cliente}! Aqui é da {loja}. {servico} no aparelho {aparelho} fica em {valor}.',
   estimate: 'Olá, {cliente}! Aqui é da {loja}. Passamos o valor de {valor} para {servico} no aparelho {aparelho}. Ainda quer fazer o conserto?',
+  appointment: 'Olá, {cliente}! Aqui é da {loja}. Confirmando o seu horário: {dia}, às {hora}, {local}. Tudo certo para você?',
   review: 'Olá, {cliente}! Aqui é da {loja}. Tudo certo com o aparelho {aparelho} depois do conserto? Se puder, conte como foi o atendimento.',
 };
 
@@ -29,6 +30,7 @@ const VARIABLES = ['cliente', 'loja', 'ordem', 'aparelho'] as const;
 const OWN: Partial<Record<MessageKind, string[]>> = {
   installment: ['cliente', 'loja', 'venda', 'parcela', 'valor', 'vencimento'], invoice: ['cliente', 'loja', 'fatura', 'ordens', 'valor', 'vencimento'],
   price: ['cliente', 'loja', 'aparelho', 'servico', 'valor'], estimate: ['cliente', 'loja', 'aparelho', 'servico', 'valor'],
+  appointment: ['cliente', 'loja', 'dia', 'hora', 'local'],
 };
 export const variablesOf = (kind: MessageKind): string[] => OWN[kind] ?? [...VARIABLES, ...(kind === 'debt' ? ['valor'] : kind === 'forgotten' ? ['dias'] : kind === 'expired' ? ['validade'] : kind === 'loan' ? ['reserva'] : [])];
 /** Primeira palavra entre chaves que não existe neste texto, ou null. */

@@ -13,6 +13,7 @@ const HINT: Partial<Record<MessageKind, string>> = {
   loan: 'Usado quando o aparelho reserva já devia ter voltado. Aqui também vale {reserva}.',
   price: `Usado em Orçamento rápido. Aqui valem ${variablesOf('price').map((v) => `{${v}}`).join(', ')}.`,
   estimate: 'Lembrete para quem pediu preço e não voltou. Valem as mesmas palavras do envio do preço.',
+  appointment: `Usado na Agenda. Aqui valem ${variablesOf('appointment').map((v) => `{${v}}`).join(', ')}.`,
   review: 'Usado nas ordens entregues. O link de avaliação vai no fim.',
 };
 

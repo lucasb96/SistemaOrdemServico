@@ -1,4 +1,4 @@
-import { ClipboardList, Search } from 'lucide-react';
+import { ClipboardList, Search, ShieldCheck, SquareKanban } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { type OrderList, type OrderSummary, STATUS_LABEL, type Status, STATUSES } from '../../shared/domain.ts';
@@ -35,8 +35,8 @@ export function Orders() {
 
   return (
     <>
-      <PageHead title="Ordens de serviço"><Link className="btn" to="/esquecidos">Aparelhos esquecidos</Link></PageHead>
-      <div className="search"><Search aria-hidden /><input type="search" aria-label="Buscar ordens" placeholder="Número, cliente, telefone ou aparelho"
+      <PageHead title="Ordens de serviço"><Link className="btn" to="/ordens/quadro"><SquareKanban aria-hidden />Quadro</Link><Link className="btn" to="/garantias"><ShieldCheck aria-hidden />Garantias</Link><Link className="btn" to="/esquecidos">Aparelhos esquecidos</Link></PageHead>
+      <div className="search"><Search aria-hidden /><input type="search" aria-label="Buscar ordens" placeholder="Número, cliente, telefone, aparelho ou lugar"
         value={term} onChange={(e) => setTerm(e.target.value)} /></div>
       <div className="filters" role="group" aria-label="Filtrar ordens">
         <button aria-pressed={!!mine} onClick={() => update({ minhas: mine ? '' : '1' })}>Só as minhas</button>
@@ -69,7 +69,7 @@ export function OrderTable({ orders }: { orders: OrderSummary[] }) {
         {orders.map((o) => (
           <tr key={o.id}>
             <td><Link to={`/ordens/${o.id}`} className="row-link"><Tag id={o.id} /></Link></td>
-            <td><strong>{deviceName(o)}</strong><small>{o.deviceType}</small></td>
+            <td><strong>{deviceName(o)}</strong><small>{[o.deviceType, o.shelf].filter(Boolean).join(', ')}</small></td>
             <td>{o.customerName}<small>{o.customerPhone}</small></td>
             <td><StatusBadge status={o.status} />{o.technicianName && <small>{o.technicianName}</small>}</td>
             <td className={isLate(o) ? 'late' : undefined}>{o.dueDate ? formatDate(o.dueDate) : 'Sem data'}{isLate(o) && <small>Atrasada</small>}</td>

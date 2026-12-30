@@ -5,7 +5,7 @@ import { type CompanyAccount, type CompanyInvoice, type CompanyInvoiceDetail, ty
 import { useSession } from '../App.tsx';
 import { ago, api, centsToInput, formatDate, formatDateTime, formValues, invoiceMessage, invoicePix, osNumber, parseMoney, readMoney, today, useAction, useGet, whatsappUrl } from '../lib.ts';
 import { PixBox, Qr } from '../Qr.tsx';
-import { Alert, Empty, Field, Loading, PageHead, Tag } from '../ui.tsx';
+import { Alert, Empty, Field, Letterhead, Loading, PageHead, Tag } from '../ui.tsx';
 import { CASH, PayMethod } from './PayMethod.tsx';
 
 const plural = (n: number) => `${n} ${n === 1 ? 'ordem' : 'ordens'}`;
@@ -108,7 +108,7 @@ export function InvoicePrint() {
   return (
     <div className="sheet">
       <div className="actions no-print"><Link className="btn" to={`/faturas/${f.id}`}>Voltar</Link><button className="btn primary" onClick={() => window.print()}>Imprimir ou salvar em PDF</button></div>
-      <header className="split"><div><h1>{shop.name}</h1><p>{[shop.address, shop.phone].filter(Boolean).join(', ')}</p></div><div className="num"><h1>Fatura {osNumber(f.id)}</h1><p>Vence em {formatDate(f.due)}</p></div></header>
+      <Letterhead><div className="num"><h1>Fatura {osNumber(f.id)}</h1><p>Vence em {formatDate(f.due)}</p></div></Letterhead>
       <dl><div><dt>Cliente</dt><dd>{f.customerName}</dd></div>{f.document && <div><dt>CPF ou CNPJ</dt><dd>{f.document}</dd></div>}<div><dt>Telefone</dt><dd>{f.customerPhone}</dd></div><div><dt>Ordens entregues até</dt><dd>{formatDate(f.until)}</dd></div></dl>
       {f.voided && <p><strong>FATURA CANCELADA</strong></p>}
       <OrderLines invoice={f} />

@@ -5,6 +5,7 @@ import type { Customer, OrderSummary, Sale } from '../../shared/domain.ts';
 import { useSession } from '../App.tsx';
 import { api, formatDate, formValues, useAction, useGet } from '../lib.ts';
 import { Alert, Area, Empty, Field, Loading, PageHead } from '../ui.tsx';
+import { SourceSelect } from './CustomerPicker.tsx';
 import { OrderTable } from './Orders.tsx';
 import { Privacy } from './Privacy.tsx';
 import { SaleRows } from './Sale.tsx';
@@ -32,7 +33,7 @@ export function CustomerDetail() {
   const { id } = useParams();
   const { data, error, loading, reload } = useGet<{ customer: Customer; orders: OrderSummary[]; sales: Sale[] }>(`/customers/${id}`);
   const action = useAction();
-  const { user, can } = useSession();
+  const { user, can, shop } = useSession();
   if (!data || loading) return <Loading error={error} retry={reload} />;
   const c = data.customer;
   return (
@@ -48,6 +49,7 @@ export function CustomerDetail() {
           <Field label="Telefone com DDD" name="phone" type="tel" required maxLength={30} defaultValue={c.phone} error={action.error} />
           <Field label="E-mail" name="email" type="email" defaultValue={c.email} error={action.error} />
           <Field label="CPF ou CNPJ" name="document" maxLength={30} defaultValue={c.document} error={action.error} />
+          {(shop.sources.length > 0 || c.source) && <SourceSelect sources={shop.sources} value={c.source} />}
         </div>
         <Area label="Observações" name="notes" maxLength={1000} defaultValue={c.notes} error={action.error} />
         <Alert error={action.error} />

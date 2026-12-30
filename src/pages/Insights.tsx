@@ -1,9 +1,9 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
-import { money, PROMISE_SHARE, STATUS_LABEL, type TimeReport, type WarrantyReport } from '../../shared/domain.ts';
+import { money, PROMISE_SHARE, type SourceReport, STATUS_LABEL, type TimeReport, type WarrantyReport } from '../../shared/domain.ts';
 import { formatDate, osNumber, useGet } from '../lib.ts';
 import { Empty, Loading, PageHead, StatusBadge, Tag } from '../ui.tsx';
-import { Clock, ShieldCheck } from 'lucide-react';
+import { Clock, Megaphone, ShieldCheck } from 'lucide-react';
 import { AdminOnly, type Range, RangeFields, useRange } from './Finance.tsx';
 
 const days = (n: number) => { const text = n.toLocaleString('pt-BR', { maximumFractionDigits: 1 }); return n > 0 && n < 0.1 ? 'menos de 0,1 dia' : `${text} ${n >= 2 ? 'dias' : 'dia'}`; };
@@ -33,6 +33,24 @@ function TimesPage() {
         {t.stuck.length > 0 && <section className="card stack"><h2>Paradas há mais tempo agora</h2><p className="muted">Ordens em andamento sem mudar de etapa, não importa o período escolhido.</p>
           <ul className="team">{t.stuck.map((o) => <li key={o.id}><Link className="plain" to={`/ordens/${o.id}`}><Tag id={o.id} /></Link><div><strong>{o.device}</strong><small>{o.customerName}{o.technicianName && `, com ${o.technicianName}`}</small></div><StatusBadge status={o.status} /><strong>{days(o.days)}</strong></li>)}</ul></section>}
       </div>}
+    </>
+  );
+}
+
+export const Origins = () => <AdminOnly><OriginsPage /></AdminOnly>;
+function OriginsPage() {
+  const [range, setRange] = useRange();
+  const { data: s, error, loading, reload } = useGet<SourceReport>(`/admin/sources?from=${range.from}&to=${range.to}`);
+  const billed = s?.sources.reduce((n, x) => n + Math.max(0, x.billedCents), 0) ?? 0;
+  const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+  return (
+    <>
+      <Head title="Origem dos clientes" subtitle="Quanto cada forma de divulgação trouxe no período." range={range} onChange={setRange} />
+      {!s ? <Loading error={error} retry={reload} /> : !s.sources.length ? <Empty icon={<Megaphone />}><p>Nenhum cliente novo, entrega ou venda com cliente neste período.</p></Empty> : <section className="card stack" aria-busy={loading}>
+        <h2>Valor por origem</h2><p className="muted">Soma as ordens entregues e as vendas com cliente, já sem as devoluções. O cliente antigo conta na origem do cadastro dele.</p>
+        <ol className="ranking">{s.sources.map((x) => <li key={x.name}><div className="split"><strong>{x.name}</strong><strong>{money(x.billedCents)}</strong></div><span className="bar" aria-hidden><i style={{ width: `${billed ? (Math.max(0, x.billedCents) / billed) * 100 : 0}%` }} /></span>
+          <small>{[billed > 0 && `${percent(Math.max(0, x.billedCents), billed)} do valor`, count(x.customers, 'cliente novo', 'clientes novos'), count(x.orders, 'ordem entregue', 'ordens entregues'), count(x.sales, 'venda', 'vendas')].filter(Boolean).join(', ')}</small></li>)}</ol>
+        {s.unknown > 0 && <p className="note">{s.unknown === 1 ? '1 cliente novo ficou' : `${s.unknown} clientes novos ficaram`} sem a origem. Pergunte ao abrir a ordem e escolha em “Como conheceu a loja”.</p>}</section>}
     </>
   );
 }

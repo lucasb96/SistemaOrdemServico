@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import type { Agenda as Data, OrderSummary } from '../../shared/domain.ts';
 import { api, deviceName, formatDate, formValues, today, useAction, useGet } from '../lib.ts';
+import { Appointments } from './Appointments.tsx';
 import { Alert, Field, Loading, PageHead, StatusBadge, Tag } from '../ui.tsx';
 
 const shift = (day: string, days: number) => { const d = new Date(`${day}T12:00:00`); d.setDate(d.getDate() + days); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
@@ -26,11 +27,12 @@ export function Agenda() {
   );
   return (
     <>
-      <PageHead title="Agenda da bancada" subtitle={`Consertos prometidos de ${formatDate(data.from)} a ${formatDate(data.to)}.`}>
+      <PageHead title="Agenda da bancada" subtitle={`Horários marcados e consertos prometidos de ${formatDate(data.from)} a ${formatDate(data.to)}.`}>
         <button className="btn" onClick={() => setFrom(shift(from, -7))}><ChevronLeft aria-hidden />Semana anterior</button>
         {from !== today() && <button className="btn" onClick={() => setFrom(today())}>Hoje</button>}
         <button className="btn" onClick={() => setFrom(shift(from, 7))}>Próxima semana<ChevronRight aria-hidden /></button>
       </PageHead>
+      <Appointments list={data.appointments} team={data.team} onChange={reload} />
       {late.length > 0 && <section className="card stack"><div className="split"><h2>Atrasadas</h2><strong className="total late">{late.length}</strong></div><div className="chips">{late.map((o) => <Chip key={o.id} order={o} who />)}</div></section>}
       <div className="stack" aria-busy={loading}>{people.map((p) => {
         const list = week.filter(mine(p.id));

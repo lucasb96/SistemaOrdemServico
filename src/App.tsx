@@ -5,6 +5,10 @@ import { can, type Permission, ROLE_LABEL, type Session, type Shop, type User } 
 import { api, useAction, useGet } from './lib.ts';
 import { Agenda } from './pages/Agenda.tsx';
 import { Auth } from './pages/Auth.tsx';
+import { Board } from './pages/Board.tsx';
+import { Guarantees } from './pages/Guarantees.tsx';
+import { TechnicalReport, WarrantyTerm } from './pages/Papers.tsx';
+import { Prices } from './pages/Prices.tsx';
 import { Balances } from './pages/Balances.tsx';
 import { Bills } from './pages/Bills.tsx';
 import { CommissionReceipt, Commissions } from './pages/Commissions.tsx';
@@ -18,7 +22,7 @@ import { Cash, Reports } from './pages/Finance.tsx';
 import { Forgotten } from './pages/Forgotten.tsx';
 import { ImportSheet } from './pages/Import.tsx';
 import { ImportInvoice } from './pages/Invoice.tsx';
-import { Times, Warranties } from './pages/Insights.tsx';
+import { Origins, Times, Warranties } from './pages/Insights.tsx';
 import { Label } from './pages/Label.tsx';
 import { LoanTerm } from './pages/LoanTerm.tsx';
 import { NewOrder } from './pages/NewOrder.tsx';
@@ -55,6 +59,8 @@ export function App() {
       <Route path="/acompanhar/:token" element={<Track />} />
       <Route element={<Staff />}>
         <Route path="/ordens/:id/imprimir" element={<Print />} />
+        <Route path="/ordens/:id/garantia" element={<WarrantyTerm />} />
+        <Route path="/ordens/:id/laudo" element={<TechnicalReport />} />
         <Route path="/ordens/:id/etiqueta" element={<Label />} />
         <Route path="/ordens/:id/recibo/:pagamento" element={<PaymentReceipt />} />
         <Route path="/vendas/:id/recibo" element={<SaleReceipt />} />
@@ -67,6 +73,10 @@ export function App() {
         <Route element={<Layout />}>
           <Route index element={<Dashboard />} />
           <Route path="/ordens" element={<Orders />} />
+          <Route path="/ordens/quadro" element={<Board />} />
+          <Route path="/garantias" element={<Guarantees />} />
+          <Route path="/estoque/precos" element={<Prices />} />
+          <Route path="/relatorios/origem" element={<Origins />} />
           <Route path="/orcamentos" element={<Estimates />} />
           <Route path="/fora" element={<OutsidePage />} />
           <Route path="/empresas" element={<Companies />} />

@@ -1,9 +1,9 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router';
-import { dueCents, METHOD_LABEL, methodText, money, type OrderDetail, type SaleDetail, orderTotal, signedCents, type UsedDetail } from '../../shared/domain.ts';
+import { dueCents, logoUrl, METHOD_LABEL, methodText, money, type OrderDetail, type SaleDetail, orderTotal, signedCents, type UsedDetail } from '../../shared/domain.ts';
 import { useSession } from '../App.tsx';
 import { deviceName, formatDate, formatDateTime, osNumber, useGet } from '../lib.ts';
-import { Loading } from '../ui.tsx';
+import { Letterhead, Loading } from '../ui.tsx';
 
 const SIZES = { '80': 'Bobina de 80 mm', '58': 'Bobina de 58 mm', folha: 'Folha A4' } as const;
 type Size = keyof typeof SIZES;
@@ -33,7 +33,7 @@ function ReceiptPage({ title, date, back, customer, rows, total, after, notes, s
           {Object.entries(SIZES).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></div>
       </div>
       <article ref={paper} className={`receipt receipt-${size}`}>
-        <header><h1>{shop.name}</h1>{shop.address && <p>{shop.address}</p>}{shop.phone && <p>{shop.phone}</p>}</header>
+        <header>{shop.logo && <img className="logo" src={logoUrl(shop)} alt="" />}<h1>{shop.name}</h1>{shop.address && <p>{shop.address}</p>}{shop.phone && <p>{shop.phone}</p>}</header>
         <div><h2>{title}</h2><p>{date}</p>{customer && <p>{customer}</p>}</div>
         <table className="lines"><tbody>{rows.map(Line)}</tbody><tfoot><tr><th scope="row">{total[0]}</th><td className="num">{total[1]}</td></tr></tfoot></table>
         {after.length > 0 && <table><tbody>{after.map(Line)}</tbody></table>}
@@ -82,7 +82,7 @@ export function UsedReceipt() {
   return (
     <div className="sheet">
       <div className="actions no-print"><Link className="btn" to={`/usados/${d.id}`}>Voltar</Link><button className="btn primary" onClick={() => window.print()}>Imprimir ou salvar em PDF</button></div>
-      <header className="split"><div><h1>{shop.name}</h1><p>{[shop.address, shop.phone].filter(Boolean).join(', ')}</p></div><div className="num"><h1>Compra de usado {osNumber(d.id)}</h1><p>{formatDate(d.day)}</p></div></header>
+      <Letterhead><div className="num"><h1>Compra de usado {osNumber(d.id)}</h1><p>{formatDate(d.day)}</p></div></Letterhead>
       <dl>{([['Vendedor', d.seller.name], ['CPF ou CNPJ', d.seller.document], ['Telefone', d.seller.phone], ['Aparelho', [d.deviceType, d.brand, d.model].filter(Boolean).join(' ')], ['Série ou IMEI', d.serial], ['Estado', d.condition], ['Acessórios', d.accessories],
         ['Valor pago', `${money(d.buyCents)}${d.method ? `, ${METHOD_LABEL[d.method]}` : ''}`]] as const).filter(([, v]) => v).map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
       <p>Declaro que sou o dono do aparelho descrito acima, que ele tem origem lícita e está livre de dívidas e bloqueios, e que recebi o valor indicado. Declaro também que retirei minhas contas e meus dados e que entrego o aparelho em definitivo à loja.</p>

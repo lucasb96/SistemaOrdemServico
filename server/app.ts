@@ -6,8 +6,8 @@ import { HTTPException } from 'hono/http-exception';
 import { secureHeaders } from 'hono/secure-headers';
 import { z } from 'zod';
 import {
-  can, type CommissionBase, COMMISSION_BASE_LABEL, COMMISSION_BASES, CHECK_LABEL, CHECK_RESULT_LABEL, CHECK_RESULTS, type Checklist, CHECKS, chooseItems, type Customer, discountLimit, discountOf, dueCents, hasOptions, MAX_CARD_INSTALLMENTS, type Item, MANUAL_STATUSES, MAX_PHOTOS,
-  money, type PartWait, type Permission, PERMISSION_LABEL, PERMISSIONS, DEFAULT_PERMISSIONS, type OrderDetail, type OrderEvent, type OrderList, orderPix, orderTotal, spreadCents, type OrderSummary, type Photo, type PublicOrder, type Role, ROLE_LABEL, ROLES, type Session, type Shop, STAGE_LABEL, STATUS_LABEL, type Status, statusBlock, totalCents, type Unlock, type User,
+  can, type CommissionBase, COMMISSION_BASE_LABEL, COMMISSION_BASES, CHECK_RESULT_LABEL, CHECK_RESULTS, type Checklist, checkLabel, checksOf, chooseItems, DEFAULT_CHECKLISTS, DEFAULT_SOURCES, DEFAULT_TEXTS, type Customer, DEFAULT_WARRANTY_TERMS, discountLimit, discountOf, dueCents, hasOptions, MAX_CARD_INSTALLMENTS, type Item, MANUAL_STATUSES, MAX_PHOTOS,
+  money, type PartWait, type Permission, PERMISSION_LABEL, PERMISSIONS, DEFAULT_PERMISSIONS, type OrderDetail, type OrderEvent, type OrderList, orderPix, orderTotal, spreadCents, type OrderSummary, type Photo, type PublicOrder, type Role, ROLE_LABEL, ROLES, type Session, type Shop, STAGE_LABEL, STATUS_LABEL, type Status, statusBlock, totalCents, type Unlock, type User, type Verdict,
 } from '../shared/domain.ts';
 import { DEFAULT_COLOR, isColor } from '../shared/theme.ts';
 import { DEFAULT_MESSAGES, MESSAGE_LABEL, MESSAGE_KINDS, type Messages, unknownVariable } from '../shared/messages.ts';
@@ -15,6 +15,8 @@ import { normalizePixKey, PIX_KEY_TYPES, pixText } from '../shared/pix.ts';
 import { hashPassword, hashRecoveryCode, hashToken, newRecoveryCode, newToken, verifyPassword } from './auth.ts';
 import { createAudit, describeChanges, registerAuditRoutes } from './audit.ts';
 import type { Backups } from './backup.ts';
+import { attendAppointment, registerAppointmentRoutes } from './appointments.ts';
+import { registerBenchRoutes } from './bench.ts';
 import { registerBillRoutes } from './bills.ts';
 import { registerCompanyRoutes } from './companies.ts';
 import { registerCommissionRoutes } from './commissions.ts';
@@ -24,6 +26,7 @@ import { convertEstimate, registerEstimateRoutes } from './estimates.ts';
 import { registerExportRoutes } from './export.ts';
 import { registerFollowupRoutes, registerMergeRoute } from './followup.ts';
 import { registerGoalRoutes } from './goals.ts';
+import { registerIdentityRoutes, registerLogoRoute } from './identity.ts';
 import { registerImportRoutes } from './imports.ts';
 import { addDays, body, cents, fail, idParam, localDay, now, queries, required, text } from './http.ts';
 import { parseUnlock, registerIntakeRoutes, signaturesOf, unlockSchema } from './intake.ts';
@@ -53,10 +56,9 @@ const deviceFields = {
   accessories: text(300).default(''), condition: text(500).default(''), reportedIssue: required(1000),
   dueDate: z.iso.date('Data inválida.').nullable().default(null),
 };
-const checkResult = z.enum(CHECK_RESULTS);
-const checklistSchema = z.object({ screen: checkResult, camera: checkResult, sound: checkResult, buttons: checkResult, charging: checkResult });
+const checklistSchema = z.record(required(60), z.enum(CHECK_RESULTS)).refine((list) => { const n = Object.keys(list).length; return n > 0 && n <= 30; }, 'A lista de verificação está vazia.');
 const newOrderSchema = z.object({ ...deviceFields, checklist: checklistSchema.nullable().default(null), unlock: unlockSchema.default(null), diagnosticFeeCents: cents.optional(),
-  technicianId: z.int().nullable().default(null), estimateId: z.int().optional(), ...customerChoice })
+  technicianId: z.int().nullable().default(null), estimateId: z.int().optional(), appointmentId: z.int().optional(), shelf: text(60).default(''), ...customerChoice })
   .refine((v) => (v.customerId === undefined) !== (v.customer === undefined), 'Escolha um cliente ou cadastre um novo.');
 const editOrderSchema = z.object({ ...deviceFields, diagnosis: text(2000).default('') });
 const itemsSchema = z.object({
@@ -73,7 +75,7 @@ const webUrl = (example: string) => z.union([z.literal(''), z.url({ protocol: /^
 const roleSchema = z.enum(ROLES);
 const permissionsSchema = z.array(z.enum(PERMISSIONS)).transform((list) => PERMISSIONS.filter((p) => list.includes(p)));
 const shopSchema = z.object({
-  name: required(120), phone: text(30), address: text(200), warrantyDays: z.int().min(0).max(3650), terms: text(4000),
+  name: required(120), phone: text(30), address: text(200), warrantyDays: z.int().min(0).max(3650), terms: text(4000), warrantyTerms: text(4000).optional(),
   publicUrl: webUrl('https://minhaloja.com.br').transform((v) => v.replace(/\/+$/, '')),
   commissionBase: z.enum(COMMISSION_BASES).optional(), debitFeeBps: commission.optional(), creditFeeBps: commission.optional(),
   installmentFees: z.array(commission.nullable()).max(MAX_CARD_INSTALLMENTS - 1).optional(),
@@ -103,12 +105,13 @@ type Env = { Variables: { user: User } };
 const SHOP = `SELECT name, phone, address, warranty_days warrantyDays, terms, public_url publicUrl,
   pix_key pixKey, pix_city pixCity, diagnostic_fee_cents diagnosticFeeCents,
   messages, review_url reviewUrl, commission_base commissionBase,
-  debit_fee_bps debitFeeBps, credit_fee_bps creditFeeBps, theme_color themeColor, installment_fees installmentFees, quote_days quoteDays, sale_warranty_days saleWarrantyDays FROM shop`;
+  debit_fee_bps debitFeeBps, credit_fee_bps creditFeeBps, theme_color themeColor, installment_fees installmentFees, quote_days quoteDays, sale_warranty_days saleWarrantyDays,
+  logo_at logo, warranty_terms warrantyTerms, checklists, ready_texts readyTexts, sources FROM shop`;
 const USER = 'SELECT u.id, u.name, u.email, u.role, u.active, u.commission_bps commissionBps, u.permissions, u.max_discount_bps maxDiscountBps FROM users u';
-const CUSTOMER = 'SELECT id, name, phone, email, document, notes, created_at createdAt, erased_at erasedAt, billing_days billingDays FROM customers';
+const CUSTOMER = 'SELECT id, name, phone, email, document, notes, source, created_at createdAt, erased_at erasedAt, billing_days billingDays FROM customers';
 const SUMMARY = `SELECT o.id, o.status, o.device_type deviceType, o.brand, o.model, c.name customerName, c.phone customerPhone,
   o.due_date dueDate, o.created_at createdAt,
-  (SELECT COALESCE(SUM(total_cents), 0) FROM order_lines WHERE order_id = o.id) totalCents, t.name technicianName, o.technician_id technicianId, o.quote_until quoteUntil
+  (SELECT COALESCE(SUM(total_cents), 0) FROM order_lines WHERE order_id = o.id) totalCents, t.name technicianName, o.technician_id technicianId, o.quote_until quoteUntil, o.shelf
   FROM orders o JOIN customers c ON c.id = o.customer_id LEFT JOIN users t ON t.id = o.technician_id`;
 
 export function createApp(db: DatabaseSync, backups?: Backups, network?: Network) {
@@ -119,8 +122,10 @@ export function createApp(db: DatabaseSync, backups?: Backups, network?: Network
   const toUser = (row: UserRow): User => ({ ...row, active: Boolean(row.active), permissions: row.role === 'admin' ? [...PERMISSIONS] : JSON.parse(row.permissions) as Permission[] });
   const customers = createCustomers(db);
   const shop = (): Shop => {
-    const row = get<Omit<Shop, 'messages' | 'installmentFees'> & { messages: string; installmentFees: string }>(SHOP)!;
-    return { ...row, installmentFees: JSON.parse(row.installmentFees) as (number | null)[], messages: { ...DEFAULT_MESSAGES, ...JSON.parse(row.messages) as Partial<Messages> } };
+    type Stored = 'messages' | 'installmentFees' | 'checklists' | 'readyTexts' | 'sources';
+    const row = get<Omit<Shop, Stored> & Record<Stored, string>>(SHOP)!;
+    const list = <T>(stored: string, original: T) => (stored ? JSON.parse(stored) as T : original);
+    return { ...row, checklists: list(row.checklists, DEFAULT_CHECKLISTS), readyTexts: { ...DEFAULT_TEXTS, ...list(row.readyTexts, DEFAULT_TEXTS) }, sources: list(row.sources, DEFAULT_SOURCES), installmentFees: JSON.parse(row.installmentFees) as (number | null)[], messages: { ...DEFAULT_MESSAGES, ...JSON.parse(row.messages) as Partial<Messages> } };
   };
   const hasUsers = () => get('SELECT 1 FROM users LIMIT 1') !== undefined;
 
@@ -205,18 +210,21 @@ export function createApp(db: DatabaseSync, backups?: Backups, network?: Network
   };
 
   type OrderRow = Omit<OrderDetail, 'customer' | 'items' | 'events' | 'photos' | 'payments' | 'signatures' | 'warrantyOrders' | 'reservations' | 'outsourced' | 'loans' | 'claims'> & { customerId: number };
+  type Raw = { checklist: unknown; checklistOut: unknown; unlock: unknown; partDescription: string; partSupplier: string; partEta: string | null; reportText: string; reportVerdict: Verdict | ''; reportDay: string | null; reportAuthor: string | null };
   const ORDER = `SELECT id, customer_id customerId, token, status, device_type deviceType, brand, model, serial, accessories,
     condition, reported_issue reportedIssue, diagnosis, due_date dueDate, quote_status quoteStatus, quote_version quoteVersion,
     created_at createdAt, delivered_at deliveredAt, technician_id technicianId, warranty_of warrantyOf, warranty_until warrantyUntil,
     diagnostic_fee_cents diagnosticFeeCents, checklist, checklist_out checklistOut, unlock,
-    part_description partDescription, part_supplier partSupplier, part_eta partEta, quote_until quoteUntil, discount_bps discountBps, discount_cents discountCents, company_invoice_id invoiceId FROM orders`;
+    part_description partDescription, part_supplier partSupplier, part_eta partEta, quote_until quoteUntil, discount_bps discountBps, discount_cents discountCents, company_invoice_id invoiceId, shelf,
+    report_text reportText, report_verdict reportVerdict, report_day reportDay, (SELECT name FROM users WHERE id = report_user_id) reportAuthor FROM orders`;
   const findOrder = (where: string, arg: string | number): OrderRow | undefined => {
-    const found = get<Omit<OrderRow, 'checklist' | 'checklistOut' | 'unlock' | 'partWait'> & { checklist: unknown; checklistOut: unknown; unlock: unknown; partDescription: string; partSupplier: string; partEta: string | null }>(`${ORDER} WHERE ${where} = ?`, arg);
+    const found = get<Omit<OrderRow, 'checklist' | 'checklistOut' | 'unlock' | 'partWait' | 'report'> & Raw>(`${ORDER} WHERE ${where} = ?`, arg);
     if (!found) return undefined;
-    const { partDescription: description, partSupplier: supplier, partEta: eta, ...row } = found;
+    const { partDescription: description, partSupplier: supplier, partEta: eta, reportText, reportVerdict, reportDay, reportAuthor, ...row } = found;
     const partWait: PartWait | null = row.status === 'waiting_part' ? { description, supplier, eta } : null;
     const parse = (stored: unknown) => (stored ? JSON.parse(String(stored)) as Checklist : null);
-    return { ...row, partWait, checklist: parse(row.checklist), checklistOut: parse(row.checklistOut), unlock: parseUnlock(row.unlock) as Unlock | null };
+    const report = reportDay ? { text: reportText, verdict: reportVerdict, day: reportDay, author: reportAuthor ?? '' } : null;
+    return { ...row, partWait, report, checklist: parse(row.checklist), checklistOut: parse(row.checklistOut), unlock: parseUnlock(row.unlock) as Unlock | null };
   };
   const orderRow = (id: number) => findOrder('id', id) ?? fail(404, 'Ordem não encontrada.');
 
@@ -272,7 +280,8 @@ export function createApp(db: DatabaseSync, backups?: Backups, network?: Network
       needsRecovery: user?.role === 'admin' && get("SELECT 1 FROM users WHERE id = ? AND recovery_hash = ''", user.id) !== undefined };
     // Visitantes só precisam do nome da loja.
     if (!user) session.shop = { name: session.shop.name, phone: '', address: '', warrantyDays: 0, terms: '', publicUrl: '', pixKey: '', pixCity: '', diagnosticFeeCents: 0,
-      messages: DEFAULT_MESSAGES, reviewUrl: '', commissionBase: 'total', debitFeeBps: 0, creditFeeBps: 0, themeColor: session.shop.themeColor, installmentFees: [], quoteDays: 0, saleWarrantyDays: 0 };
+      messages: DEFAULT_MESSAGES, reviewUrl: '', commissionBase: 'total', debitFeeBps: 0, creditFeeBps: 0, themeColor: session.shop.themeColor, installmentFees: [], quoteDays: 0, saleWarrantyDays: 0,
+      logo: '', warrantyTerms: '', checklists: [], readyTexts: { issue: [], condition: [], diagnosis: [], report: [] }, sources: [] };
     return c.json(session);
   });
 
@@ -324,6 +333,7 @@ export function createApp(db: DatabaseSync, backups?: Backups, network?: Network
     return c.json({ ok: true });
   });
 
+  registerLogoRoute(api, db);
   const byToken = (token: string) =>
     findOrder('token', token) ?? fail(404, 'Ordem não encontrada. Confira o link com a loja.');
 
@@ -345,7 +355,7 @@ export function createApp(db: DatabaseSync, backups?: Backups, network?: Network
       pix: o.quoteStatus === 'sent' ? null : orderPix(store, o.id, due - paid),
       photos: photosOf(o.id),
       events: all('SELECT id, message, created_at createdAt FROM order_events WHERE order_id = ? AND public = 1 ORDER BY id DESC', o.id),
-      shop: { name: store.name, phone: store.phone, address: store.address, themeColor: store.themeColor },
+      shop: { name: store.name, phone: store.phone, address: store.address, themeColor: store.themeColor, logo: store.logo },
     };
     return c.json(result);
   });
@@ -377,6 +387,8 @@ export function createApp(db: DatabaseSync, backups?: Backups, network?: Network
     (get<{ name: string }>("SELECT name FROM users WHERE id = ? AND active = 1 AND role <> 'attendant'", id) ?? fail(400, 'Funcionário não encontrado.')).name;
   api.get('/team', (c) => c.json(all("SELECT id, name FROM users WHERE active = 1 AND role <> 'attendant' ORDER BY name COLLATE NOCASE")));
 
+  registerAppointmentRoutes(api, db, technicianName);
+  registerBenchRoutes(api, db, { summary: SUMMARY, orderRow, orderDetail, addEvent });
   registerSearchRoute(api, db);
   registerQueueRoute(api, db, SUMMARY);
   registerFollowupRoutes(api, db, { summary: SUMMARY, orderDetail, addEvent });
@@ -398,9 +410,9 @@ export function createApp(db: DatabaseSync, backups?: Backups, network?: Network
     return c.json({ customer, orders: all<OrderSummary>(`${SUMMARY} WHERE c.id = ? ORDER BY o.id DESC`, id), sales: readSales(db, 's.customer_id = ? ORDER BY s.id DESC LIMIT 100', id) });
   });
   api.put('/customers/:id', async (c) => {
-    const v = await body(c, customerSchema);
-    const { changes } = run('UPDATE customers SET name = ?, phone = ?, email = ?, document = ?, notes = ? WHERE id = ? AND erased_at IS NULL',
-      v.name, v.phone, v.email, v.document, v.notes, idParam(c));
+    const v = await body(c, customerSchema.extend({ source: text(60).optional() }));
+    const { changes } = run('UPDATE customers SET name = ?, phone = ?, email = ?, document = ?, notes = ?, source = COALESCE(?, source) WHERE id = ? AND erased_at IS NULL',
+      v.name, v.phone, v.email, v.document, v.notes, v.source ?? null, idParam(c));
     if (!changes) fail(404, 'Cliente não encontrado.');
     return c.json({ ok: true });
   });
@@ -418,9 +430,9 @@ export function createApp(db: DatabaseSync, backups?: Backups, network?: Network
     if (q) {
       const like = `%${q.replace(/[\\%_]/g, '\\$&')}%`;
       const digits = q.replace(/\D/g, '');
-      where.push(`(c.name LIKE ? ESCAPE '\\' OR o.brand LIKE ? ESCAPE '\\' OR o.model LIKE ? ESCAPE '\\' OR o.serial LIKE ? ESCAPE '\\'
+      where.push(`(c.name LIKE ? ESCAPE '\\' OR o.brand LIKE ? ESCAPE '\\' OR o.model LIKE ? ESCAPE '\\' OR o.serial LIKE ? ESCAPE '\\' OR o.shelf LIKE ? ESCAPE '\\'
         OR CAST(o.id AS TEXT) = ? OR (length(?) >= 4 AND ${digitsOf('c.phone')} LIKE ?))`);
-      args.push(like, like, like, like, digits.replace(/^0+/, ''), digits, `%${digits}%`);
+      args.push(like, like, like, like, like, digits.replace(/^0+/, ''), digits, `%${digits}%`);
     }
     const rows = all<OrderSummary>(
       `${SUMMARY} ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY o.id DESC LIMIT ? OFFSET ?`, ...args, PAGE + 1, offset);
@@ -438,13 +450,14 @@ export function createApp(db: DatabaseSync, backups?: Backups, network?: Network
       const customerId = customers.resolve(v)!;
       if (v.technicianId) technicianName(v.technicianId);
       const orderId = Number(run(
-        `INSERT INTO orders (customer_id, token, device_type, brand, model, serial, accessories, condition, reported_issue, due_date, technician_id, diagnostic_fee_cents, checklist, unlock, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO orders (customer_id, token, device_type, brand, model, serial, accessories, condition, reported_issue, due_date, technician_id, diagnostic_fee_cents, checklist, unlock, shelf, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         customerId, newToken(16), v.deviceType, v.brand, v.model, v.serial, v.accessories, v.condition, v.reportedIssue, v.dueDate, v.technicianId,
-        v.diagnosticFeeCents ?? shop().diagnosticFeeCents, v.checklist ? JSON.stringify(v.checklist) : '', v.unlock ? JSON.stringify(v.unlock) : '', now(),
+        v.diagnosticFeeCents ?? shop().diagnosticFeeCents, v.checklist ? JSON.stringify(v.checklist) : '', v.unlock ? JSON.stringify(v.unlock) : '', v.shelf, now(),
       ).lastInsertRowid);
       addEvent(orderId, c.var.user.id, 'Aparelho recebido', true);
       if (v.estimateId !== undefined) convertEstimate(db, v.estimateId, orderId);
+      if (v.appointmentId !== undefined) attendAppointment(db, v.appointmentId, orderId);
       return orderId;
     });
     return c.json({ id }, 201);
@@ -483,6 +496,11 @@ export function createApp(db: DatabaseSync, backups?: Backups, network?: Network
     return c.json(orderDetail(id));
   });
 
+  /** A lista fica como foi feita, mesmo que os ajustes mudem depois. Falta de um teste apagaria o resultado dele. */
+  function sameChecks(next: Checklist, before: Checklist | null) {
+    const missing = checksOf(before).filter((k) => !Object.hasOwn(next, k));
+    if (missing.length) fail(400, `Falta o resultado de ${missing.map(checkLabel).join(', ')}.`);
+  }
   /** Os mesmos testes da entrada, feitos antes de entregar. */
   api.put('/orders/:id/checklist/out', async (c) => {
     const next = await body(c, checklistSchema);
@@ -490,6 +508,7 @@ export function createApp(db: DatabaseSync, backups?: Backups, network?: Network
     transaction(db, () => {
       const o = orderRow(id);
       if (isClosed(o)) fail(409, 'Esta ordem já foi encerrada.');
+      sameChecks(next, o.checklist ?? o.checklistOut);
       if (JSON.stringify(o.checklistOut) === JSON.stringify(next)) return;
       run('UPDATE orders SET checklist_out = ? WHERE id = ?', JSON.stringify(next), id);
       addEvent(id, c.var.user.id, o.checklistOut ? 'Verificação da saída refeita' : 'Verificação da saída registrada', true);
@@ -502,13 +521,14 @@ export function createApp(db: DatabaseSync, backups?: Backups, network?: Network
     transaction(db, () => {
       const o = orderRow(id);
       if (isClosed(o)) fail(409, 'Esta ordem já foi encerrada.');
-      const label = (list: Checklist | null, k: keyof Checklist) => CHECK_RESULT_LABEL[list?.[k] ?? 'untested'].toLowerCase();
-      const changes = CHECKS.filter((k) => label(o.checklist, k) !== label(next, k));
+      sameChecks(next, o.checklist);
+      const label = (list: Checklist | null, k: string) => CHECK_RESULT_LABEL[list?.[k] ?? 'untested'].toLowerCase();
+      const changes = checksOf(o.checklist, next).filter((k) => label(o.checklist, k) !== label(next, k));
       if (!changes.length && o.checklist) return;
       run('UPDATE orders SET checklist = ? WHERE id = ?', JSON.stringify(next), id);
       // A verificação serve de prova para os dois lados, então o cliente também vê o que mudou depois.
       addEvent(id, c.var.user.id, o.checklist
-        ? `Verificação da entrada alterada. ${changes.map((k) => `${CHECK_LABEL[k]}: de ${label(o.checklist, k)} para ${label(next, k)}`).join('; ')}`
+        ? `Verificação da entrada alterada. ${changes.map((k) => `${checkLabel(k)}: de ${label(o.checklist, k)} para ${label(next, k)}`).join('; ')}`
         : 'Verificação da entrada registrada', true);
     });
     return c.json(orderDetail(id));
@@ -675,6 +695,8 @@ export function createApp(db: DatabaseSync, backups?: Backups, network?: Network
       run('UPDATE orders SET status = ?, delivered_at = ?, warranty_until = ?, quote_status = ? WHERE id = ?',
         status, status === 'delivered' ? now() : null, covered ? addDays(localDay(), warrantyDays) : null, o.quoteStatus === 'sent' ? 'none' : o.quoteStatus, id);
       if (status === 'ready') run('UPDATE orders SET ready_at = ? WHERE id = ?', now(), id);
+      // O lugar fica livre para o próximo aparelho.
+      if (status === 'delivered') run("UPDATE orders SET shelf = '' WHERE id = ?", id);
       addEvent(id, c.var.user.id, STATUS_LABEL[status], true);
       noteDetails();
       if (o.unlock && (status === 'delivered' || status === 'canceled')) {
@@ -746,6 +768,7 @@ export function createApp(db: DatabaseSync, backups?: Backups, network?: Network
   registerImportRoutes(api, db, { audit, customers });
   registerPrivacyRoutes(api, db, { audit, orderDetail });
   registerAuditRoutes(api, db);
+  registerIdentityRoutes(api, db, { audit, shop });
   registerMergeRoute(api, db, audit);
   registerExportRoutes(api, db, report, shop);
   api.get('/admin/backup', (c) => c.json(backups?.status() ?? null));
@@ -783,12 +806,12 @@ export function createApp(db: DatabaseSync, backups?: Backups, network?: Network
     const v = await body(c, shopSchema);
     const before = shop();
     run(`UPDATE shop SET name = ?, phone = ?, address = ?, warranty_days = ?, terms = ?, public_url = ?, pix_key = ?, pix_city = ?, diagnostic_fee_cents = ?, commission_base = COALESCE(?, commission_base),
-      debit_fee_bps = COALESCE(?, debit_fee_bps), credit_fee_bps = COALESCE(?, credit_fee_bps), quote_days = COALESCE(?, quote_days), sale_warranty_days = COALESCE(?, sale_warranty_days), installment_fees = COALESCE(?, installment_fees)`,
-      v.name, v.phone, v.address, v.warrantyDays, v.terms, v.publicUrl, v.pixKey, v.pixCity, v.diagnosticFeeCents, v.commissionBase ?? null, v.debitFeeBps ?? null, v.creditFeeBps ?? null, v.quoteDays ?? null, v.saleWarrantyDays ?? null, v.installmentFees ? JSON.stringify(v.installmentFees) : null);
+      debit_fee_bps = COALESCE(?, debit_fee_bps), credit_fee_bps = COALESCE(?, credit_fee_bps), quote_days = COALESCE(?, quote_days), sale_warranty_days = COALESCE(?, sale_warranty_days), installment_fees = COALESCE(?, installment_fees), warranty_terms = COALESCE(?, warranty_terms)`,
+      v.name, v.phone, v.address, v.warrantyDays, v.terms, v.publicUrl, v.pixKey, v.pixCity, v.diagnosticFeeCents, v.commissionBase ?? null, v.debitFeeBps ?? null, v.creditFeeBps ?? null, v.quoteDays ?? null, v.saleWarrantyDays ?? null, v.installmentFees ? JSON.stringify(v.installmentFees) : null, v.warrantyTerms === DEFAULT_WARRANTY_TERMS ? '' : v.warrantyTerms ?? null);
     const changed = describeChanges(before, shop(), {
       name: ['Nome da loja'], phone: ['Telefone'], address: ['Endereço'], warrantyDays: ['Garantia em dias'], publicUrl: ['Endereço na internet'], pixKey: ['Chave Pix'], pixCity: ['Cidade'],
       diagnosticFeeCents: ['Taxa de diagnóstico', money], debitFeeBps: ['Taxa do débito', percent], creditFeeBps: ['Taxa do crédito', percent], quoteDays: ['Validade do orçamento em dias'], saleWarrantyDays: ['Garantia da venda em dias'],
-      commissionBase: ['Base da comissão', (b: CommissionBase) => COMMISSION_BASE_LABEL[b].toLowerCase()], terms: ['Condições impressas', (t: string) => (t ? `texto com ${t.length} letras` : 'vazio')],
+      commissionBase: ['Base da comissão', (b: CommissionBase) => COMMISSION_BASE_LABEL[b].toLowerCase()], terms: ['Condições impressas', (t: string) => (t ? `texto com ${t.length} letras` : 'vazio')], warrantyTerms: ['Termo de garantia', (t: string) => (t ? `texto com ${t.length} letras` : 'texto do sistema')],
     });
     const fees = v.installmentFees?.flatMap((fee, i) => ((before.installmentFees[i] ?? null) === fee ? [] : [`${i + 2}x: ${fee === null ? 'sem taxa própria' : percent(fee)}`])) ?? [];
     const changes = [changed, fees.length && `Taxa do crédito em ${fees.join(', ')}`].filter(Boolean).join('; ');

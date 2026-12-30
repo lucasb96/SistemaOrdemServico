@@ -11,6 +11,7 @@ export const customerSchema = z.object({
   email: z.union([z.literal(''), email]).default(''),
   document: text(30).default(''),
   notes: text(1000).default(''),
+  source: text(60).default(''),
 });
 /** Um cliente do cadastro ou um novo. */
 export const customerChoice = { customerId: z.int().optional(), customer: customerSchema.optional(), samePhone: z.boolean().default(false) };
@@ -20,8 +21,8 @@ export function createCustomers(db: DatabaseSync) {
   const { get, run } = queries(db);
   /** Número do novo cadastro. */
   const insert = (v: z.infer<typeof customerSchema>) =>
-    Number(run('INSERT INTO customers (name, phone, email, document, notes, created_at) VALUES (?, ?, ?, ?, ?, ?)',
-      v.name, v.phone, v.email, v.document, v.notes, now()).lastInsertRowid);
+    Number(run('INSERT INTO customers (name, phone, email, document, notes, source, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      v.name, v.phone, v.email, v.document, v.notes, v.source, now()).lastInsertRowid);
   const checkPhone = (phone: string) => {
     const [owner] = phoneOwners(db, phone);
     if (owner) fail(409, `Este telefone já está no cadastro de ${owner.name}. Escolha o cadastro ou confirme que é outra pessoa.`);

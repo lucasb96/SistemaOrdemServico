@@ -1,6 +1,6 @@
 {
   "name": "bancada",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "private": true,
   "description": "Ordem de serviço para assistências técnicas, com acompanhamento e aprovação de orçamento pelo cliente.",
   "license": "UNLICENSED",

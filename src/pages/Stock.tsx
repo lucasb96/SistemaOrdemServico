@@ -1,10 +1,10 @@
-import { Boxes, ClipboardCheck, FileSpreadsheet, FileUp, Plus, ScanBarcode, Search, Tags, Trash2 } from 'lucide-react';
+import { Boxes, ClipboardCheck, FileSpreadsheet, FileUp, Percent, Plus, ScanBarcode, Search, Tags, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
-import { money, type Part, type StockMovement } from '../../shared/domain.ts';
+import { money, type Part, plain, type StockMovement } from '../../shared/domain.ts';
 import { useSession } from '../App.tsx';
 import { api, ApiError, centsToInput, formatDateTime, formValues, osNumber, readMoney, useAction, useGet } from '../lib.ts';
-import { Alert, Empty, Field, Loading, PageHead } from '../ui.tsx';
+import { Alert, Area, Empty, Field, Loading, PageHead } from '../ui.tsx';
 import { CodeField, findByCode } from './Scan.tsx';
 
 const isLow = (p: Part) => p.active && p.quantity <= p.minQuantity;
@@ -26,18 +26,18 @@ export function Stock() {
     setParams({}, { replace: true });
   }, [wanted, data, setParams]);
   const low = data?.filter(isLow).length ?? 0;
-  const shown = data?.filter((p) => (!onlyLow || isLow(p)) && `${p.name} ${p.sku}`.toLowerCase().includes(term.trim().toLowerCase()));
+  const shown = data?.filter((p) => (!onlyLow || isLow(p)) && plain(`${p.name} ${p.sku} ${p.fits}`).includes(plain(term.trim())));
   return (
     <>
-      <PageHead title="Peças e produtos">{open !== 'new' && open !== 'entry' && can('stock') && <>{user.role === 'admin' && <Link className="btn" to="/estoque/importar"><FileSpreadsheet aria-hidden />Importar planilha</Link>}<Link className="btn" to="/estoque/etiquetas"><Tags aria-hidden />Etiquetas</Link><Link className="btn" to="/estoque/contagem"><ClipboardCheck aria-hidden />Contar</Link>{can('prices') && <Link className="btn" to="/estoque/nota"><FileUp aria-hidden />Importar nota</Link>}<button className="btn" onClick={() => setOpen('entry')}><ScanBarcode aria-hidden />Dar entrada</button><button className="btn primary" onClick={() => { setNewCode(''); setOpen('new'); }}><Plus aria-hidden />Cadastrar peça</button></>}</PageHead>
+      <PageHead title="Peças e produtos">{open !== 'new' && open !== 'entry' && can('stock') && <>{user.role === 'admin' && <Link className="btn" to="/estoque/importar"><FileSpreadsheet aria-hidden />Importar planilha</Link>}<Link className="btn" to="/estoque/etiquetas"><Tags aria-hidden />Etiquetas</Link><Link className="btn" to="/estoque/contagem"><ClipboardCheck aria-hidden />Contar</Link>{can('prices') && <Link className="btn" to="/estoque/precos"><Percent aria-hidden />Reajustar preços</Link>}{can('prices') && <Link className="btn" to="/estoque/nota"><FileUp aria-hidden />Importar nota</Link>}<button className="btn" onClick={() => setOpen('entry')}><ScanBarcode aria-hidden />Dar entrada</button><button className="btn primary" onClick={() => { setNewCode(''); setOpen('new'); }}><Plus aria-hidden />Cadastrar peça</button></>}</PageHead>
       {open === 'entry' && <Entry parts={data} onClose={() => setOpen(null)} onSaved={reload} onUnknown={(code) => { setNewCode(code); setOpen('new'); }} />}
       {open === 'new' && <PartForm code={newCode} onClose={() => setOpen(null)} onSaved={async () => { await reload(); setOpen(null); }} />}
-      <div className="search"><Search aria-hidden /><input type="search" aria-label="Buscar peças" placeholder="Nome ou código" value={term} onChange={(e) => setTerm(e.target.value)}
+      <div className="search"><Search aria-hidden /><input type="search" aria-label="Buscar peças" placeholder="Nome, código ou modelo do aparelho" value={term} onChange={(e) => setTerm(e.target.value)}
         onKeyDown={(e) => { const found = e.key === 'Enter' ? findByCode(data ?? [], term) : []; if (found.length === 1) setOpen(found[0]!.id); }} /></div>
       {low > 0 && <div className="filters"><button aria-pressed={onlyLow} onClick={() => setOnlyLow(!onlyLow)}>Precisa repor <b>{low}</b></button></div>}
       {!shown ? <Loading error={error} retry={reload} /> : shown.length ? <ul className="card team">{shown.map((p) => (
         <li key={p.id}>{open === p.id ? <PartDetail part={p} onClose={() => setOpen(null)} onSaved={reload} /> : <>
-          <div><strong>{p.name}</strong><small>{[p.sku, p.supplier, `venda ${money(p.priceCents)}`, `custo ${money(p.costCents)}`].filter(Boolean).join(', ')}</small>{p.reserved > 0 && <small>{p.reserved === 1 ? '1 separada' : `${p.reserved} separadas`} para ordens aprovadas, {p.quantity - p.reserved} {p.quantity - p.reserved === 1 ? 'livre' : 'livres'}</small>}</div>
+          <div><strong>{p.name}</strong><small>{[p.sku, p.supplier, `venda ${money(p.priceCents)}`, `custo ${money(p.costCents)}`].filter(Boolean).join(', ')}</small>{p.fits && <small>Serve em: {p.fits}</small>}{p.reserved > 0 && <small>{p.reserved === 1 ? '1 separada' : `${p.reserved} separadas`} para ordens aprovadas, {p.quantity - p.reserved} {p.quantity - p.reserved === 1 ? 'livre' : 'livres'}</small>}</div>
           {!p.active ? <span className="status">Fora de uso</span> : isLow(p) && <span className="status s-awaiting_approval">Repor</span>}
           <strong className="total" aria-label={`${p.quantity} em estoque`}>{p.quantity}</strong>
           <button className="btn" onClick={() => setOpen(p.id)} aria-label={`Abrir ${p.name}`}>Abrir</button></>}</li>
@@ -89,7 +89,7 @@ function PartForm({ part, code, onClose, onSaved }: { part?: Part; code?: string
   const editable = can('stock') || can('prices');
   const { busy, error, run } = useAction();
   const save = (values: Record<string, string>, active: boolean) => run(async () => {
-    const body = { name: values.name, sku: values.sku, minQuantity: Number(values.minQuantity), costCents: readMoney(values, 'costCents'), priceCents: readMoney(values, 'priceCents'), supplier: values.supplier, active };
+    const body = { name: values.name, sku: values.sku, minQuantity: Number(values.minQuantity), costCents: readMoney(values, 'costCents'), priceCents: readMoney(values, 'priceCents'), supplier: values.supplier, fits: values.fits, active };
     await (part ? api('PUT', `/parts/${part.id}`, body) : api('POST', '/parts', { ...body, quantity: Number(values.quantity) }));
     await onSaved();
   }, 'Peça salva');
@@ -106,6 +106,7 @@ function PartForm({ part, code, onClose, onSaved }: { part?: Part; code?: string
         <Field label="Custo em reais" name="costCents" inputMode="decimal" required readOnly={!can('prices')} defaultValue={centsToInput(part?.costCents ?? 0)} error={error} />
         <Field label="Preço de venda em reais" name="priceCents" inputMode="decimal" required readOnly={!can('prices')} defaultValue={centsToInput(part?.priceCents ?? 0)} error={error} />
       </div>
+      <Area label="Serve nos modelos" name="fits" rows={2} maxLength={1000} defaultValue={part?.fits} hint="Separe por vírgula, como Galaxy A12, Galaxy A13. A peça aparece primeiro nas ordens desses aparelhos." error={error} />
       <Alert error={error} />
       <div className="actions">{editable && <button className="btn primary" disabled={busy}>Salvar</button>}<button type="button" className="btn" onClick={onClose}>Fechar</button>
         {part && editable && <button type="button" className="btn" disabled={busy} onClick={(e) => save(formValues(e.currentTarget.form!), !part.active)}>{part.active ? 'Tirar de uso' : 'Voltar a usar'}</button>}</div>

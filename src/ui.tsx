@@ -1,7 +1,8 @@
 import { Check, CheckCircle2, MessageCircle } from 'lucide-react';
 import { type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes, useEffect, useId, useState } from 'react';
-import { METHOD_LABEL, METHODS, type OrderDetail, type Shop, STATUS_LABEL, type Status } from '../shared/domain.ts';
+import { logoUrl, METHOD_LABEL, METHODS, type OrderDetail, type Shop, STATUS_LABEL, type Status } from '../shared/domain.ts';
 import type { MessageKind } from '../shared/messages.ts';
+import { useSession } from './App.tsx';
 import { api, type ApiError, kindOf, orderMessage, osNumber, whatsappUrl } from './lib.ts';
 
 type FieldProps = { label: string; name: string; error?: ApiError | null; errorKey?: string; hint?: string };
@@ -68,6 +69,11 @@ export function Toaster() {
 export const PageHead = ({ title, subtitle, children }: { title: ReactNode; subtitle?: ReactNode; children?: ReactNode }) => (
   <div className="page-head"><div><h1>{title}</h1>{subtitle && <p className="muted">{subtitle}</p>}</div>{children && <div className="actions">{children}</div>}</div>
 );
+/** Topo dos impressos: logo e dados da loja, com o nome do documento ao lado. */
+export function Letterhead({ children }: { children: ReactNode }) {
+  const { shop } = useSession();
+  return <header className="split"><div className="letterhead">{shop.logo && <img className="logo" src={logoUrl(shop)} alt="" />}<div><h1>{shop.name}</h1><p>{[shop.address, shop.phone].filter(Boolean).join(', ')}</p></div></div>{children}</header>;
+}
 export const Empty = ({ icon, children }: { icon: ReactNode; children: ReactNode }) => <div className="empty"><span className="empty-icon" aria-hidden>{icon}</span>{children}</div>;
 export const MethodSelect = ({ id, ...props }: { id: string } & Omit<SelectHTMLAttributes<HTMLSelectElement>, 'id'>) => (
   <select id={id} {...props}>{METHODS.map((m) => <option key={m} value={m}>{METHOD_LABEL[m]}</option>)}</select>

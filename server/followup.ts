@@ -4,6 +4,7 @@ import type { Hono } from 'hono';
 import { z } from 'zod';
 import { type Agenda, type Customer, type DeviceVisit, FORGOTTEN_DAYS, type ForgottenOrder, type OrderDetail, type OrderSummary, phoneKey, type User } from '../shared/domain.ts';
 import { MESSAGE_KINDS, MESSAGE_LABEL } from '../shared/messages.ts';
+import { appointmentsOf } from './appointments.ts';
 import type { Audit } from './audit.ts';
 import { transaction } from './db.ts';
 import { addDays, body, dayStart, fail, idParam, localDay, now, queries } from './http.ts';
@@ -42,7 +43,7 @@ export function registerFollowupRoutes(api: Api, db: DatabaseSync, { summary, or
   api.get('/agenda', (c) => {
     const from = z.iso.date('Data inválida.').parse(c.req.query('from') ?? localDay());
     const to = addDays(from, 6);
-    return c.json({ from, to, team: all("SELECT id, name FROM users WHERE active = 1 AND role <> 'attendant' ORDER BY name COLLATE NOCASE"),
+    return c.json({ from, to, appointments: appointmentsOf(db, "a.status <> 'canceled' AND (a.day BETWEEN ? AND ? OR (a.status = 'open' AND a.day < ?)) ORDER BY a.day, a.time, a.id", from, to, localDay()), team: all("SELECT id, name FROM users WHERE active = 1 AND role <> 'attendant' ORDER BY name COLLATE NOCASE"),
       orders: all<OrderSummary>(`${summary} WHERE o.status NOT IN ('ready', 'delivered', 'canceled') AND (o.due_date IS NULL OR o.due_date <= ?) ORDER BY o.due_date, o.id`, to > localDay() ? to : localDay()) } satisfies Agenda);
   });
 
@@ -66,10 +67,10 @@ export function registerMergeRoute(api: Api, db: DatabaseSync, audit: Audit) {
     const { keep, remove } = await body(c, z.object({ keep: z.int(), remove: z.int() }));
     if (keep === remove) fail(400, 'Escolha dois cadastros diferentes.');
     transaction(db, () => {
-      const read = (id: number) => get<Customer>('SELECT id, name, phone, email, document, notes FROM customers WHERE id = ?', id) ?? fail(404, 'Cliente não encontrado.');
+      const read = (id: number) => get<Customer>('SELECT id, name, phone, email, document, notes, source FROM customers WHERE id = ?', id) ?? fail(404, 'Cliente não encontrado.');
       const [kept, removed] = [read(keep), read(remove)];
       // Nada se perde: dados que só o outro cadastro tinha passam para o que fica.
-      run('UPDATE customers SET email = ?, document = ?, notes = ? WHERE id = ?', kept.email || removed.email, kept.document || removed.document,
+      run('UPDATE customers SET source = ?, email = ?, document = ?, notes = ? WHERE id = ?', kept.source || removed.source, kept.email || removed.email, kept.document || removed.document,
         [kept.notes, removed.notes, removed.document && kept.document && removed.document !== kept.document && `Outro documento: ${removed.document}`, removed.email && kept.email && removed.email !== kept.email && `Outro e-mail: ${removed.email}`].filter(Boolean).join('\n').slice(0, 1000), keep);
       const { changes } = run('UPDATE orders SET customer_id = ? WHERE customer_id = ?', keep, remove);
       run('UPDATE sales SET customer_id = ? WHERE customer_id = ?', keep, remove);

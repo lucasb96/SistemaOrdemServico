@@ -1,7 +1,7 @@
-import { Copy, ExternalLink, Plus, Printer, QrCode, Trash2 } from 'lucide-react';
+import { Copy, ExternalLink, FileText, Plus, Printer, QrCode, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
-import { type Discount, discountLimit, discountOf, hasOptions, type Item, orderTotal, pickItem, MANUAL_STATUSES, type ManualStatus, type OrderDetail, type Part, type Service, type Status, STATUS_LABEL, statusBlock, totalCents } from '../../shared/domain.ts';
+import { type Discount, discountLimit, discountOf, fitsDevice, hasOptions, type Item, orderTotal, pickItem, MANUAL_STATUSES, type ManualStatus, type OrderDetail, type Part, type Service, type Status, STATUS_LABEL, statusBlock, totalCents } from '../../shared/domain.ts';
 import type { MessageKind } from '../../shared/messages.ts';
 import { useSession } from '../App.tsx';
 import { api, centsToInput, deviceName, feeText, formatDate, isExpired, formatDateTime, formValues, isLate, isLocalUrl, money, osNumber, parseMoney, percentToInput, readMoney, readPercent, toast, today, trackingUrl, useAction, useGet } from '../lib.ts';
@@ -12,6 +12,8 @@ import { DeviceHistory } from './DeviceHistory.tsx';
 import { OrderOutside } from './Outside.tsx';
 import { balanceOf, Payments } from './Payments.tsx';
 import { OrderPhotos } from './Photos.tsx';
+import { ReadyText } from './ReadyText.tsx';
+import { OrderShelf } from './Shelf.tsx';
 import { OrderSignatures } from './Sign.tsx';
 import { OrderUnlock } from './Unlock.tsx';
 
@@ -28,7 +30,8 @@ export function Order() {
         <div className="title-row"><Tag id={order.id} large /><div><h1>{deviceName(order)}</h1>
           <p className="muted">{order.deviceType}, recebido em {formatDate(order.createdAt)}</p></div></div>
         <div className="actions"><Link className="btn" to={`/ordens/${order.id}/etiqueta`}><QrCode aria-hidden />Etiqueta</Link>
-          <Link className="btn" to={`/ordens/${order.id}/imprimir`}><Printer aria-hidden />Imprimir</Link></div>
+          <Link className="btn" to={`/ordens/${order.id}/imprimir`}><Printer aria-hidden />Imprimir</Link>
+          <Link className="btn" to={`/ordens/${order.id}/laudo`}><FileText aria-hidden />{order.report ? 'Laudo técnico' : 'Fazer laudo'}</Link></div>
       </div>
       <div className="columns" key={order.id}>
         <div className="stack">
@@ -125,6 +128,7 @@ function Warranty({ order }: { order: OrderDetail }) {
       <h2>Garantia</h2>
       {order.warrantyOf && <p>Este conserto é garantia da ordem <Link to={`/ordens/${order.warrantyOf}`}>{osNumber(order.warrantyOf)}</Link>.</p>}
       {order.warrantyUntil && <p>{valid ? 'Válida até' : 'Venceu em'} {formatDate(order.warrantyUntil)}.</p>}
+      {order.warrantyUntil && <div><Link className="btn" to={`/ordens/${order.id}/garantia`}><Printer aria-hidden />Termo de garantia</Link></div>}
       {order.warrantyOrders.length > 0 && <p>Acionada em: {order.warrantyOrders.map((id, i) => <span key={id}>{i > 0 && ', '}<Link to={`/ordens/${id}`}>{osNumber(id)}</Link></span>)}</p>}
       {valid && !open && <div><button className="btn" onClick={() => setOpen(true)}>Acionar garantia</button></div>}
       {valid && open && <form className="stack" onSubmit={(e) => {
@@ -156,6 +160,9 @@ function Quote({ order, onChange }: Props) {
   const services = useGet<Service[]>('/services');
   const add = (...drafts: Omit<Draft, 'key'>[]) => { setRows((all) => [...all.filter((r) => r.description.trim() || r.price.trim()), ...drafts.map((d) => ({ ...d, key: nextKey++ }))]); };
   const partDraft = (p: Part) => ({ kind: 'part' as const, description: p.name, quantity: '1', price: centsToInput(p.priceCents), partId: p.id, ...FIXED });
+  const active = parts.data?.filter((p) => p.active) ?? [];
+  const fitting = active.filter((p) => fitsDevice(p, order));
+  const partOption = (p: Part) => <option key={p.id} value={p.id}>{p.name} ({p.quantity} em estoque{p.reserved > 0 && `, ${p.reserved} ${p.reserved === 1 ? 'reservada' : 'reservadas'}`})</option>;
   const choosing = order.quoteStatus === 'sent' && hasOptions(order.items);
   const act = (action: string) => run(async () => onChange(await api('POST', `/orders/${order.id}/quote`, { action, ...(action === 'approve' && choosing && { chosen: picked.filter((i) => i.chosen).map((i) => i.id) }) })));
 
@@ -220,7 +227,7 @@ function Quote({ order, onChange }: Props) {
         {parts.data?.some((p) => p.active) && <select className="from-stock" aria-label="Adicionar peça do estoque" value="" onChange={(e) => {
           const part = parts.data?.find((p) => p.id === Number(e.target.value));
           if (part) add(partDraft(part));
-        }}><option value="">Peça do estoque…</option>{parts.data.filter((p) => p.active).map((p) => <option key={p.id} value={p.id}>{p.name} ({p.quantity} em estoque{p.reserved > 0 && `, ${p.reserved} ${p.reserved === 1 ? 'reservada' : 'reservadas'}`})</option>)}</select>}</div>
+        }}><option value="">Peça do estoque…</option>{fitting.length > 0 ? <><optgroup label={`Servem em ${deviceName(order)}`}>{fitting.map(partOption)}</optgroup><optgroup label="Outras peças">{active.filter((p) => !fitting.includes(p)).map(partOption)}</optgroup></> : active.map(partOption)}</select>}</div>
         <strong className="total">{money(orderTotal({ ...order, items }))}</strong></div>
       {discountOf(order, totalCents(items)) > 0 && <p className="muted">{money(totalCents(items))} menos {money(discountOf(order, totalCents(items)))} de desconto.</p>}
       <DiscountForm order={order} onChange={onChange} />
@@ -341,6 +348,7 @@ function Device({ order, onChange }: Props) {
       <div className="split"><h2>Aparelho e diagnóstico</h2><button className="btn" onClick={() => setEditing(true)}>Editar</button></div>
       <dl>{([['Defeito relatado', order.reportedIssue], ['Diagnóstico', order.diagnosis || 'Ainda não registrado'], ['Série ou IMEI', order.serial], ['Estado', order.condition], ['Acessórios', order.accessories]] as const)
         .filter(([, v]) => v).map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
+      <OrderShelf order={order} onChange={onChange} />
     </section>
   );
   return (
@@ -351,6 +359,7 @@ function Device({ order, onChange }: Props) {
     }}>
       <h2>Aparelho e diagnóstico</h2>
       <Area label="Diagnóstico" name="diagnosis" maxLength={2000} defaultValue={order.diagnosis} hint="O cliente vê este texto junto com o orçamento" error={error} />
+      <ReadyText kind="diagnosis" name="diagnosis" label="o diagnóstico" />
       <DeviceFields order={order} error={error} />
       <Alert error={error} />
       <div className="actions"><button className="btn primary" disabled={busy}>Salvar</button><button type="button" className="btn" onClick={() => setEditing(false)}>Descartar</button></div>
